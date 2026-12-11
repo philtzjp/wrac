@@ -1,0 +1,17 @@
+[package]
+name = "wrac-log"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "File logging and realtime audio-thread ring buffer utilities for WRAC plugins"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+env_logger = "0.11"
+log = "0.4"
+time = { version = "0.3", features = ["formatting", "local-offset", "macros"] }
+
+[lints]
+workspace = true

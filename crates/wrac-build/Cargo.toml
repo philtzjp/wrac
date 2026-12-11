@@ -1,0 +1,15 @@
+[package]
+name = "wrac-build"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Build script helpers for WRAC plugins"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+zip = { version = "2.4.2", default-features = false, features = ["deflate"] }
+
+[lints]
+workspace = true

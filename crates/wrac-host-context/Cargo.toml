@@ -1,0 +1,15 @@
+[package]
+name = "wrac-host-context"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Host and wrapper-format detection for WRAC plugins"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+plist = "1.9.0"
+
+[lints]
+workspace = true
