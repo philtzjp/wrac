@@ -1,0 +1,21 @@
+mod audio_ports;
+mod configurable_audio_ports;
+mod gui;
+mod latency;
+mod note_ports;
+mod params;
+mod raw;
+mod render;
+mod state;
+mod tail;
+
+pub use audio_ports::PluginAudioPortsExtension;
+pub use configurable_audio_ports::PluginConfigurableAudioPortsExtension;
+pub use gui::PluginGuiExtension;
+pub use latency::PluginLatencyExtension;
+pub use note_ports::PluginNotePortsExtension;
+pub use params::PluginParamsExtension;
+pub use raw::PluginRawExtensions;
+pub use render::PluginRenderExtension;
+pub use state::PluginStateExtension;
+pub use tail::PluginTailExtension;

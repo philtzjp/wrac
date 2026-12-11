@@ -1,0 +1,19 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: philtzjp/.github/.github/workflows/rust-ci.yml@508d38bb5cb1fe30de172d1a640bb747a96e2ffa
+    with:
+      runs-on: macos-latest
+      run-fmt: true
+      run-clippy: true
+      run-test: true
+      run-vp-verify: true

@@ -1,0 +1,35 @@
+[workspace]
+members = [
+  "crates/wrac-build",
+  "crates/wrac-clap-adapter",
+  "crates/wrac-host-context",
+  "crates/wrac-log",
+  "crates/wrac-wxp-gui",
+  "crates/wrac-xtask",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+repository = "https://github.com/philtzjp/wrac"
+
+[workspace.dependencies]
+clap-sys = "0.5.0"
+novonotes_run_loop = { git = "https://github.com/novonotes/wxp.git", package = "novonotes_run_loop", rev = "db0db1c0ba795fd434a981c903dcd882b638e5ed" }
+run_loop_timer = { git = "https://github.com/novonotes/wxp.git", package = "run_loop_timer", rev = "db0db1c0ba795fd434a981c903dcd882b638e5ed" }
+wrac-build = { path = "crates/wrac-build" }
+wrac-clap-adapter = { path = "crates/wrac-clap-adapter" }
+wrac-host-context = { path = "crates/wrac-host-context" }
+wrac-log = { path = "crates/wrac-log" }
+wrac-wxp-gui = { path = "crates/wrac-wxp-gui" }
+wrac-xtask = { path = "crates/wrac-xtask" }
+wxp = { git = "https://github.com/novonotes/wxp.git", rev = "db0db1c0ba795fd434a981c903dcd882b638e5ed" }
+
+[workspace.lints.rust]
+unreachable_pub = "deny"
+
+[workspace.lints.clippy]
+all = "warn"
