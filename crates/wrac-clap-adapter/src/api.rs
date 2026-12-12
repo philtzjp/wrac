@@ -34,7 +34,9 @@ pub use extensions::{
     PluginLatencyExtension, PluginNotePortsExtension, PluginParamsExtension, PluginRawExtensions,
     PluginRenderExtension, PluginStateExtension, PluginTailExtension,
 };
-pub use host::{HostGuiResizeRequester, HostParamsEditNotifier, HostStateDirtyNotifier};
+pub use host::{
+    HostGuiResizeRequester, HostLatencyNotifier, HostParamsEditNotifier, HostStateDirtyNotifier,
+};
 pub use process::{ProcessContext, ProcessStatus, Processor};
 pub use types::{
     AudioPortConfigRequest, AudioPortFlags, AudioPortInfo, AudioPortType, GuiApi, GuiConfig,

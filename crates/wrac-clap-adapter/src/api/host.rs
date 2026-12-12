@@ -47,3 +47,13 @@ pub trait HostGuiResizeRequester: Send + Sync {
     /// Product code should normally call this from its GUI event path.
     fn request_resize(&self, size: GuiSize) -> PluginResult<()>;
 }
+
+/// Notifies the host that the plugin's reported processing latency has changed.
+///
+/// This maps to CLAP `clap_host_latency.changed()`. Call this from the main/control
+/// thread when switching between realtime and offline render modes or when a parameter
+/// alters lookahead latency.
+pub trait HostLatencyNotifier: Send + Sync {
+    /// Calls CLAP `host_latency.changed`. `[main-thread]`
+    fn latency_changed(&self);
+}

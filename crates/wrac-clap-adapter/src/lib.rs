@@ -12,6 +12,7 @@ mod entry;
 mod events;
 mod factory;
 mod host_gui;
+mod host_latency;
 mod host_state;
 mod params;
 mod process_buffer;
@@ -19,8 +20,8 @@ mod process_buffer;
 pub use api::{
     ActivateContext, AudioPortConfigRequest, AudioPortFlags, AudioPortInfo, AudioPortType,
     DetectedHost, GuiApi, GuiConfig, GuiResizeHints, GuiSize, HostContext, HostFamily,
-    HostGuiResizeRequester, HostParamsEditNotifier, HostStateDirtyNotifier, HostVersion,
-    HostWindow, NoteDialects, NotePortInfo, ParamFlags, ParamInfo, ParamValueEvent,
+    HostGuiResizeRequester, HostLatencyNotifier, HostParamsEditNotifier, HostStateDirtyNotifier,
+    HostVersion, HostWindow, NoteDialects, NotePortInfo, ParamFlags, ParamInfo, ParamValueEvent,
     PluginAudioPortsExtension, PluginConfigurableAudioPortsExtension, PluginCore,
     PluginCoreContext, PluginError, PluginFormat, PluginGuiExtension, PluginLatencyExtension,
     PluginNotePortsExtension, PluginParamsExtension, PluginRawExtensions, PluginRenderExtension,
