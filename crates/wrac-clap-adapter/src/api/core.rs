@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::{
-    HostGuiResizeRequester, HostParamsEditNotifier, HostStateDirtyNotifier,
+    HostGuiResizeRequester, HostLatencyNotifier, HostParamsEditNotifier, HostStateDirtyNotifier,
     PluginAudioPortsExtension, PluginConfigurableAudioPortsExtension, PluginGuiExtension,
     PluginLatencyExtension, PluginNotePortsExtension, PluginParamsExtension, PluginRawExtensions,
     PluginRenderExtension, PluginResult, PluginStateExtension, PluginTailExtension, Processor,
@@ -23,6 +23,7 @@ pub struct PluginCoreContext {
     pub host_parameter_edit_notifier: Arc<dyn HostParamsEditNotifier>,
     pub host_state_dirty_notifier: Arc<dyn HostStateDirtyNotifier>,
     pub host_gui_resize_requester: Arc<dyn HostGuiResizeRequester>,
+    pub host_latency_notifier: Arc<dyn HostLatencyNotifier>,
     pub host_context: HostContext,
 }
 

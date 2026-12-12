@@ -58,6 +58,7 @@ use crate::factory::{
     main_thread_hook_state, vst3_factory_ptr, vst3_factory_state,
 };
 use crate::host_gui::HostGuiResizeRequest;
+use crate::host_latency::HostLatencyNotification;
 use crate::host_state::HostStateDirtyNotification;
 use crate::params::ParameterEditQueue;
 use crate::{
@@ -153,6 +154,7 @@ impl PluginInstance {
             host_parameter_edit_notifier: parameter_edits.clone(),
             host_state_dirty_notifier: Arc::new(HostStateDirtyNotification::new(host)),
             host_gui_resize_requester: Arc::new(HostGuiResizeRequest::new(host)),
+            host_latency_notifier: Arc::new(HostLatencyNotification::new(host)),
             host_context: host_context.clone(),
         };
         let core = registration
