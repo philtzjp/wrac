@@ -3,6 +3,7 @@ members = [
   "crates/wrac-build",
   "crates/wrac-clap-adapter",
   "crates/wrac-host-context",
+  "crates/wrac-license",
   "crates/wrac-log",
   "crates/wrac-wxp-gui",
   "crates/wrac-xtask",
@@ -23,6 +24,7 @@ run_loop_timer = { git = "https://github.com/novonotes/wxp.git", package = "run_
 wrac-build = { path = "crates/wrac-build" }
 wrac-clap-adapter = { path = "crates/wrac-clap-adapter" }
 wrac-host-context = { path = "crates/wrac-host-context" }
+wrac-license = { path = "crates/wrac-license" }
 wrac-log = { path = "crates/wrac-log" }
 wrac-wxp-gui = { path = "crates/wrac-wxp-gui" }
 wrac-xtask = { path = "crates/wrac-xtask" }

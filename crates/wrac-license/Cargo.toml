@@ -1,0 +1,26 @@
+[package]
+name = "wrac-license"
+version = "0.1.0"
+edition = "2024"
+description = "License verification, storage, and refresh for WRAC plugins"
+license = "MIT"
+publish = false
+build = "build.rs"
+
+[dependencies]
+base64 = "0.22"
+directories = "5"
+ed25519-dalek = { version = "2", default-features = false, features = ["std", "fast", "zeroize"] }
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.10"
+thiserror = "2"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+wxp = { workspace = true }
+
+[lints.rust]
+unreachable_pub = "deny"
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Registry"] }

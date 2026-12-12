@@ -1,0 +1,77 @@
+use crate::types::{
+    LicenseStateSnapshot, LicenseStatus, ManagerState, TokenVerificationError, UnlicensedReason,
+};
+
+impl UnlicensedReason {
+    /// Stable identifier for the GUI and logs.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NotRegistered => "not-registered",
+            Self::TokenRejected(TokenVerificationError::Expired) => "token-expired",
+            Self::TokenRejected(TokenVerificationError::WrongMachine) => "other-machine",
+            Self::TokenRejected(_) => "token-invalid",
+            Self::MachineIdUnavailable(_) => "machine-id-unavailable",
+            Self::StoreUnavailable(_) => "store-unavailable",
+            Self::PublicKeyInvalid(_) => "public-key-invalid",
+        }
+    }
+
+    /// Status line shown in the license sheet. GUI copy is English like the rest of the UI.
+    pub fn message(&self) -> String {
+        match self {
+            Self::NotRegistered => {
+                "Not registered. Output is muted until a license key is registered.".to_string()
+            }
+            Self::TokenRejected(TokenVerificationError::Expired) => {
+                "The license has expired and could not be renewed. Output is muted.".to_string()
+            }
+            Self::TokenRejected(TokenVerificationError::WrongMachine) => {
+                "This license was registered on another computer. Register it again here."
+                    .to_string()
+            }
+            Self::TokenRejected(error) => {
+                format!("The license could not be verified: {error}. Output is muted.")
+            }
+            Self::MachineIdUnavailable(error) => {
+                format!("This computer could not be identified: {error}. Output is muted.")
+            }
+            Self::StoreUnavailable(error) => format!("{error}. Output is muted."),
+            Self::PublicKeyInvalid(error) => format!("{error}. Output is muted."),
+        }
+    }
+}
+
+impl LicenseStatus {
+    pub fn is_licensed(&self) -> bool {
+        matches!(self, Self::Licensed { .. })
+    }
+}
+
+impl ManagerState {
+    pub(crate) fn snapshot(&self) -> LicenseStateSnapshot {
+        let license_key = self
+            .stored
+            .as_ref()
+            .map(|stored| stored.license_key.clone());
+        match &self.status {
+            LicenseStatus::Licensed { expires_at } => LicenseStateSnapshot {
+                licensed: true,
+                reason: None,
+                message: "Registered.".to_string(),
+                license_key,
+                expires_at: Some(*expires_at),
+                busy: self.busy,
+                error: self.last_error.clone(),
+            },
+            LicenseStatus::Unlicensed(reason) => LicenseStateSnapshot {
+                licensed: false,
+                reason: Some(reason.code()),
+                message: reason.message(),
+                license_key,
+                expires_at: None,
+                busy: self.busy,
+                error: self.last_error.clone(),
+            },
+        }
+    }
+}
