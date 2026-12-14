@@ -70,6 +70,12 @@ impl WxpWebViewSession {
         config: WxpWebViewConfig,
         command_handler: Rc<WxpCommandHandler>,
     ) -> PluginResult<Self> {
+        let _webview_creation = tracing::info_span!(
+            target: "wrac::gui",
+            "wrac.gui.webview.create",
+            plugin_id = config.plugin_id
+        )
+        .entered();
         log::debug!(
             "creating wxp WebView session: plugin_id={}, width={}, height={}",
             config.plugin_id,

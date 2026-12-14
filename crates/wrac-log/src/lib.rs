@@ -4,13 +4,29 @@
 //! the `rt*` macros, which write into a fixed-size global buffer drained later from a
 //! non-realtime worker.
 
+mod audio_metrics;
 mod file_logger;
+#[cfg(feature = "otel")]
+mod otel;
 mod rt;
+mod subscriber;
 
+pub use audio_metrics::{
+    AudioProcessTotals, audio_metrics_enabled, audio_process_totals, record_audio_process,
+    take_audio_process_peak_load,
+};
 pub use file_logger::{
     DEFAULT_LOG_VENDOR, RecentLogFilesOptions, collect_recent_log_files, current_log_dir,
-    current_log_file, init_impl, init_test, init_with_vendor_impl,
+    current_log_file, init_impl, init_test, init_with_vendor_impl, init_with_version_impl,
 };
+#[doc(hidden)]
+pub use tracing as __tracing;
+
+/// Sends buffered spans, logs, and metrics to the OTLP endpoint in `otel` builds.
+pub fn flush_telemetry() {
+    #[cfg(feature = "otel")]
+    otel::flush();
+}
 #[doc(hidden)]
 pub use rt::write_rt_log as __write_rt_log;
 pub use rt::{RtDrainConfig, drain_rt_logs_once, init_rt_log_drain_once};
@@ -37,10 +53,20 @@ pub use rt::{RtDrainConfig, drain_rt_logs_once, init_rt_log_drain_once};
 #[macro_export]
 macro_rules! init {
     ($app_name:expr) => {
-        $crate::init_impl(option_env!("CARGO_MANIFEST_DIR"), $app_name)
+        $crate::init_with_version_impl(
+            option_env!("CARGO_MANIFEST_DIR"),
+            option_env!("CARGO_PKG_VERSION"),
+            $crate::DEFAULT_LOG_VENDOR,
+            $app_name,
+        )
     };
     ($vendor:expr, $app_name:expr) => {
-        $crate::init_with_vendor_impl(option_env!("CARGO_MANIFEST_DIR"), $vendor, $app_name)
+        $crate::init_with_version_impl(
+            option_env!("CARGO_MANIFEST_DIR"),
+            option_env!("CARGO_PKG_VERSION"),
+            $vendor,
+            $app_name,
+        )
     };
 }
 

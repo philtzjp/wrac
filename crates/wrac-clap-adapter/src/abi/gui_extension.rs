@@ -87,6 +87,7 @@ unsafe extern "C" fn gui_create(
     is_floating: bool,
 ) -> bool {
     ffi_bool(|| {
+        let _host_call = tracing::info_span!(target: "wrac::host", "wrac.gui.create").entered();
         let Some(gui) = (unsafe { plugin_gui_mutation(plugin, "create") }) else {
             return false;
         };
@@ -106,6 +107,7 @@ unsafe extern "C" fn gui_create(
 
 unsafe extern "C" fn gui_destroy(plugin: *const clap_plugin) {
     ffi_unit(|| {
+        let _host_call = tracing::info_span!(target: "wrac::host", "wrac.gui.destroy").entered();
         let Some(gui) = (unsafe { plugin_gui_mutation(plugin, "destroy") }) else {
             return;
         };
@@ -115,6 +117,7 @@ unsafe extern "C" fn gui_destroy(plugin: *const clap_plugin) {
 
 unsafe extern "C" fn gui_set_scale(plugin: *const clap_plugin, scale: f64) -> bool {
     ffi_bool(|| {
+        let _host_call = tracing::info_span!(target: "wrac::host", "wrac.gui.set_scale").entered();
         let Some(gui) = (unsafe { plugin_gui_mutation(plugin, "set_scale") }) else {
             return false;
         };
@@ -236,6 +239,7 @@ unsafe extern "C" fn gui_adjust_size(
 
 unsafe extern "C" fn gui_set_size(plugin: *const clap_plugin, width: u32, height: u32) -> bool {
     ffi_bool(|| {
+        let _host_call = tracing::info_span!(target: "wrac::host", "wrac.gui.set_size").entered();
         let Some(gui) = (unsafe { plugin_gui_mutation(plugin, "set_size") }) else {
             return false;
         };
@@ -254,6 +258,7 @@ unsafe extern "C" fn gui_set_parent(
     window: *const clap_window,
 ) -> bool {
     ffi_bool(|| {
+        let _host_call = tracing::info_span!(target: "wrac::host", "wrac.gui.set_parent").entered();
         if window.is_null() {
             log::warn!("gui.set_parent: null window pointer");
             return false;
@@ -295,6 +300,7 @@ unsafe extern "C" fn gui_suggest_title(plugin: *const clap_plugin, _title: *cons
 
 unsafe extern "C" fn gui_show(plugin: *const clap_plugin) -> bool {
     ffi_bool(|| {
+        let _host_call = tracing::info_span!(target: "wrac::host", "wrac.gui.show").entered();
         let Some(gui) = (unsafe { plugin_gui_mutation(plugin, "show") }) else {
             return false;
         };
@@ -310,6 +316,7 @@ unsafe extern "C" fn gui_show(plugin: *const clap_plugin) -> bool {
 
 unsafe extern "C" fn gui_hide(plugin: *const clap_plugin) -> bool {
     ffi_bool(|| {
+        let _host_call = tracing::info_span!(target: "wrac::host", "wrac.gui.hide").entered();
         let Some(gui) = (unsafe { plugin_gui_mutation(plugin, "hide") }) else {
             return false;
         };
