@@ -70,12 +70,20 @@ impl WxpWebViewSession {
         config: WxpWebViewConfig,
         command_handler: Rc<WxpCommandHandler>,
     ) -> PluginResult<Self> {
+        let _webview_creation = tracing::info_span!(
+            target: "wrac::gui",
+            "wrac.gui.webview.create",
+            plugin_id = config.plugin_id
+        )
+        .entered();
         log::debug!(
             "creating wxp WebView session: plugin_id={}, width={}, height={}",
             config.plugin_id,
             config.initial_size.width,
             config.initial_size.height
         );
+
+        crate::commands::register_problem_report_commands(&command_handler);
 
         let data_dir = webview_data_dir(config.plugin_id);
         std::fs::create_dir_all(&data_dir)

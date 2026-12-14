@@ -7,7 +7,8 @@ use std::cell::UnsafeCell;
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::time::Instant;
 
 use clap_sys::ext::audio_ports::CLAP_EXT_AUDIO_PORTS;
 use clap_sys::ext::configurable_audio_ports::{
@@ -89,6 +90,8 @@ const WRAC_PLUGIN_MAIN_THREAD_HOOK: &CStr = c"com.novonotes.wrac.plugin-main-thr
 /// instance creation. Without this separation, a wrapper that re-enters a query during
 /// `activate()` would fail to acquire the core lock and return "no parameters" or "state
 /// save failed" to the host — no crash, but project data and routing can be corrupted.
+static LIVE_PLUGIN_INSTANCES: AtomicUsize = AtomicUsize::new(0);
+
 pub(crate) struct PluginInstance {
     plugin: clap_plugin,
     registration: &'static EntryRegistration,
@@ -118,6 +121,7 @@ pub(crate) struct PluginInstance {
     processor: UnsafeCell<Option<Box<dyn Processor>>>,
     processor_busy: AtomicBool,
     lifecycle_busy: AtomicBool,
+    active_sample_rate_bits: AtomicU64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -170,6 +174,8 @@ impl PluginInstance {
             host_context.plugin_format.as_str(),
             clap_host_name.as_deref().unwrap_or("")
         );
+        wrac_log::set_telemetry_tag("host", &host_context.host.display_name);
+        wrac_log::set_telemetry_tag("plugin.format", host_context.plugin_format.as_str());
         // Freeze capabilities here, before callbacks begin. Waiting on the core lock
         // inside get_extension would make us dependent on host re-entry order. The Arc
         // is just an entry point; the source of truth remains in the plugin's store.
@@ -229,6 +235,7 @@ impl PluginInstance {
             processor: UnsafeCell::new(None),
             processor_busy: AtomicBool::new(false),
             lifecycle_busy: AtomicBool::new(false),
+            active_sample_rate_bits: AtomicU64::new(0),
         }))
     }
 
@@ -365,6 +372,7 @@ pub(crate) unsafe extern "C" fn entry_init(
     plugin_path: *const c_char,
 ) -> bool {
     ffi_bool(|| {
+        let _host_call = tracing::info_span!(target: "wrac::host", "wrac.entry.init").entered();
         let count = increment_entry_init_count(registration);
         if count > 1 {
             return true;
@@ -398,6 +406,7 @@ pub(crate) unsafe extern "C" fn entry_init(
 /// `entry_init` for this binary.
 pub(crate) unsafe extern "C" fn entry_deinit(registration: &'static EntryRegistration) {
     ffi_unit(|| {
+        let _host_call = tracing::info_span!(target: "wrac::host", "wrac.entry.deinit").entered();
         if entry_init_count(registration) == 0 {
             log::warn!("entry.deinit: called while entry is not initialized");
             return;
@@ -405,6 +414,7 @@ pub(crate) unsafe extern "C" fn entry_deinit(registration: &'static EntryRegistr
         let count = decrement_entry_init_count(registration);
         if count == 0 {
             registration.entry.deinit();
+            wrac_log::flush_telemetry();
         }
     })
 }
@@ -574,6 +584,7 @@ pub(crate) unsafe extern "C" fn factory_create_plugin(
     plugin_id: *const c_char,
 ) -> *const clap_plugin {
     ffi_ptr(|| {
+        let _host_call = tracing::info_span!(target: "wrac::host", "wrac.plugin.create").entered();
         if host.is_null() || plugin_id.is_null() {
             log::warn!(
                 "factory.create_plugin: invalid arguments host_is_null={} plugin_id_is_null={}",
@@ -635,6 +646,14 @@ pub(crate) unsafe extern "C" fn factory_create_plugin(
         instance.plugin.plugin_data = instance_ptr.cast();
         let plugin_ptr = &instance.plugin as *const clap_plugin;
         let _ = Box::into_raw(instance);
+        LIVE_PLUGIN_INSTANCES.fetch_add(1, Ordering::AcqRel);
+        wrac_log::begin_plugin_session();
+        tracing::info!(
+            target: "wrac::host",
+            plugin_id,
+            event.name = "wrac.plugin.created",
+            "plugin instance created"
+        );
         plugin_ptr
     })
 }
@@ -651,6 +670,7 @@ unsafe extern "C" fn plugin_init(plugin: *const clap_plugin) -> bool {
 
 unsafe extern "C" fn plugin_destroy(plugin: *const clap_plugin) {
     ffi_unit(|| {
+        let _host_call = tracing::info_span!(target: "wrac::host", "wrac.plugin.destroy").entered();
         let Some(instance) = (unsafe { PluginInstance::from_plugin(plugin) }) else {
             log::warn!("plugin.destroy: missing plugin instance");
             return;
@@ -683,6 +703,10 @@ unsafe extern "C" fn plugin_destroy(plugin: *const clap_plugin) {
         if detach_in_adapter {
             registration.entry.detach_main_thread();
         }
+        if LIVE_PLUGIN_INSTANCES.fetch_sub(1, Ordering::AcqRel) == 1 {
+            wrac_log::end_plugin_session();
+            wrac_log::flush_telemetry();
+        }
     });
 }
 
@@ -693,6 +717,14 @@ unsafe extern "C" fn plugin_activate(
     max_frames_count: u32,
 ) -> bool {
     ffi_bool(|| {
+        let _host_call = tracing::info_span!(
+            target: "wrac::host",
+            "wrac.plugin.activate",
+            sample_rate,
+            min_frames_count,
+            max_frames_count
+        )
+        .entered();
         let Some(instance) = (unsafe { PluginInstance::from_plugin(plugin) }) else {
             log::warn!("plugin.activate: missing plugin instance");
             return false;
@@ -719,12 +751,25 @@ unsafe extern "C" fn plugin_activate(
         };
 
         instance.put_processor_blocking(processor);
+        instance
+            .active_sample_rate_bits
+            .store(sample_rate.to_bits(), Ordering::Relaxed);
+        tracing::info!(
+            target: "wrac::host",
+            sample_rate,
+            event.name = "wrac.plugin.activated",
+            min_frames_count,
+            max_frames_count,
+            "plugin activated"
+        );
         true
     })
 }
 
 unsafe extern "C" fn plugin_deactivate(plugin: *const clap_plugin) {
     ffi_unit(|| {
+        let _host_call =
+            tracing::info_span!(target: "wrac::host", "wrac.plugin.deactivate").entered();
         let Some(instance) = (unsafe { PluginInstance::from_plugin(plugin) }) else {
             log::warn!("plugin.deactivate: missing plugin instance");
             return;
@@ -787,60 +832,89 @@ unsafe extern "C" fn plugin_process(
     process: *const clap_process,
 ) -> clap_process_status {
     ffi_status(|| {
-        let Some(instance) = (unsafe { PluginInstance::from_plugin(plugin) }) else {
-            wrac_log::rterror!("plugin.process: missing plugin instance");
-            return CLAP_PROCESS_ERROR;
-        };
-
-        if process.is_null() {
-            wrac_log::rtwarn!("plugin.process: null process pointer");
-            return CLAP_PROCESS_SLEEP;
+        let process_started = wrac_log::audio_metrics_enabled().then(Instant::now);
+        let status = unsafe { process_audio_block(plugin, process) };
+        if let Some(process_started) = process_started {
+            unsafe { record_process_metrics(plugin, process, process_started) };
         }
-        let process = unsafe { &*process };
-        let mut events =
-            unsafe { crate::ProcessEvents::from_raw(process.in_events, process.out_events) };
-        instance
-            .parameter_edits
-            .drain_output_parameter_events(&mut events.output);
-        let audio = match unsafe { audio_buffers(process) } {
-            Ok(audio) => audio,
-            Err(error) => {
-                wrac_log::rterror!("plugin.process: invalid audio buffers: {error}");
-                return CLAP_PROCESS_ERROR;
-            }
-        };
+        status
+    })
+}
 
-        // The audio callback never takes the `PluginCore` lock. Whether processing is
-        // possible is determined by the actual presence of a `Processor`, not a separate
-        // flag. If a wrapper violates lifecycle ordering, the RT path falls through to
-        // sleep/error without waiting.
-        let Some(result) = instance.with_processor_mut(|processor| {
-            let Some(processor) = processor else {
-                wrac_log::rtdebug!("plugin.process: no processor is available");
-                return CLAP_PROCESS_SLEEP;
-            };
+unsafe fn record_process_metrics(
+    plugin: *const clap_plugin,
+    process: *const clap_process,
+    process_started: Instant,
+) {
+    let busy = process_started.elapsed();
+    if process.is_null() {
+        return;
+    }
+    let Some(instance) = (unsafe { PluginInstance::from_plugin(plugin) }) else {
+        return;
+    };
+    let sample_rate = f64::from_bits(instance.active_sample_rate_bits.load(Ordering::Relaxed));
+    let frames_count = unsafe { (*process).frames_count };
+    wrac_log::record_audio_process(busy, frames_count, sample_rate);
+}
 
-            match processor.process(ProcessContext {
-                frames_count: process.frames_count,
-                audio,
-                events,
-                transport: unsafe { process.transport.as_ref() }.map(TransportEvent::from_raw),
-            }) {
-                Ok(ProcessStatus::Continue) => CLAP_PROCESS_CONTINUE,
-                Ok(ProcessStatus::ContinueIfNotQuiet) => CLAP_PROCESS_CONTINUE_IF_NOT_QUIET,
-                Ok(ProcessStatus::Tail) => CLAP_PROCESS_TAIL,
-                Ok(ProcessStatus::Sleep) => CLAP_PROCESS_SLEEP,
-                Err(error) => {
-                    wrac_log::rterror!("plugin.process: processor failed: {error}");
-                    CLAP_PROCESS_ERROR
-                }
-            }
-        }) else {
-            wrac_log::rtwarn!("plugin.process: processor is busy");
+unsafe fn process_audio_block(
+    plugin: *const clap_plugin,
+    process: *const clap_process,
+) -> clap_process_status {
+    let Some(instance) = (unsafe { PluginInstance::from_plugin(plugin) }) else {
+        wrac_log::rterror!("plugin.process: missing plugin instance");
+        return CLAP_PROCESS_ERROR;
+    };
+
+    if process.is_null() {
+        wrac_log::rtwarn!("plugin.process: null process pointer");
+        return CLAP_PROCESS_SLEEP;
+    }
+    let process = unsafe { &*process };
+    let mut events =
+        unsafe { crate::ProcessEvents::from_raw(process.in_events, process.out_events) };
+    instance
+        .parameter_edits
+        .drain_output_parameter_events(&mut events.output);
+    let audio = match unsafe { audio_buffers(process) } {
+        Ok(audio) => audio,
+        Err(error) => {
+            wrac_log::rterror!("plugin.process: invalid audio buffers: {error}");
+            return CLAP_PROCESS_ERROR;
+        }
+    };
+
+    // The audio callback never takes the `PluginCore` lock. Whether processing is
+    // possible is determined by the actual presence of a `Processor`, not a separate
+    // flag. If a wrapper violates lifecycle ordering, the RT path falls through to
+    // sleep/error without waiting.
+    let Some(result) = instance.with_processor_mut(|processor| {
+        let Some(processor) = processor else {
+            wrac_log::rtdebug!("plugin.process: no processor is available");
             return CLAP_PROCESS_SLEEP;
         };
-        result
-    })
+
+        match processor.process(ProcessContext {
+            frames_count: process.frames_count,
+            audio,
+            events,
+            transport: unsafe { process.transport.as_ref() }.map(TransportEvent::from_raw),
+        }) {
+            Ok(ProcessStatus::Continue) => CLAP_PROCESS_CONTINUE,
+            Ok(ProcessStatus::ContinueIfNotQuiet) => CLAP_PROCESS_CONTINUE_IF_NOT_QUIET,
+            Ok(ProcessStatus::Tail) => CLAP_PROCESS_TAIL,
+            Ok(ProcessStatus::Sleep) => CLAP_PROCESS_SLEEP,
+            Err(error) => {
+                wrac_log::rterror!("plugin.process: processor failed: {error}");
+                CLAP_PROCESS_ERROR
+            }
+        }
+    }) else {
+        wrac_log::rtwarn!("plugin.process: processor is busy");
+        return CLAP_PROCESS_SLEEP;
+    };
+    result
 }
 
 unsafe extern "C" fn plugin_get_extension(

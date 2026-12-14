@@ -1,10 +1,9 @@
-use env_logger::{Builder, Target};
-use log::LevelFilter;
 use std::fs::OpenOptions;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, Once, OnceLock};
+use std::sync::{Once, OnceLock};
 use time::{OffsetDateTime, macros::format_description};
+
+use crate::subscriber::{LogWriter, ServiceIdentity};
 
 /// Default vendor directory name used in release builds when no vendor is passed.
 pub const DEFAULT_LOG_VENDOR: &str = "WRAC";
@@ -32,12 +31,26 @@ pub fn init_impl(manifest_dir: Option<&'static str>, app_name: &str) {
 /// Prefer calling the macro so `manifest_dir` is captured from the plugin crate,
 /// not from `wrac_log`.
 pub fn init_with_vendor_impl(manifest_dir: Option<&'static str>, vendor: &str, app_name: &str) {
+    init_with_version_impl(manifest_dir, None, vendor, app_name);
+}
+
+pub fn init_with_version_impl(
+    manifest_dir: Option<&'static str>,
+    version: Option<&'static str>,
+    vendor: &str,
+    app_name: &str,
+) {
+    let identity = ServiceIdentity {
+        vendor: effective_vendor(vendor),
+        app_name,
+        version,
+    };
     INIT.call_once(|| {
         let dotenv_rust_log = rust_log_from_debug_dotenv(manifest_dir);
 
         // Explicit environment configuration is useful for host-driven debugging and CI.
         if let Ok(log_dir) = std::env::var("WRAC_LOG_DIR") {
-            init_with_dir(&log_dir, app_name, dotenv_rust_log.as_deref());
+            init_with_dir(&log_dir, identity, dotenv_rust_log.as_deref());
             return;
         }
 
@@ -46,7 +59,7 @@ pub fn init_with_vendor_impl(manifest_dir: Option<&'static str>, vendor: &str, a
         if let Some(manifest_dir) = manifest_dir {
             let log_dir = Path::new(manifest_dir).join("../.log");
             if let Some(log_dir_str) = log_dir.to_str() {
-                init_with_dir(log_dir_str, app_name, dotenv_rust_log.as_deref());
+                init_with_dir(log_dir_str, identity, dotenv_rust_log.as_deref());
                 return;
             }
         }
@@ -57,14 +70,14 @@ pub fn init_with_vendor_impl(manifest_dir: Option<&'static str>, vendor: &str, a
         {
             let _ = manifest_dir;
             if let Some(log_dir) = resolve_release_log_dir(vendor, app_name) {
-                init_with_dir(log_dir.to_string_lossy().as_ref(), app_name, None);
+                init_with_dir(log_dir.to_string_lossy().as_ref(), identity, None);
                 return;
             }
         }
 
         #[cfg(debug_assertions)]
-        let _ = (vendor, app_name);
-        init_stderr(dotenv_rust_log.as_deref());
+        let _ = vendor;
+        init_stderr(identity, dotenv_rust_log.as_deref());
     });
 }
 
@@ -176,24 +189,24 @@ pub fn init_test() {
             let test_name = get_test_name();
             let timestamp = get_timestamp();
             let log_file = format!("{log_dir}/{test_name}_{timestamp}.log");
-            init_with_file(&log_file, None);
+            init_with_file(&log_file, ServiceIdentity::TEST, None);
         } else {
-            init_stderr(None);
+            init_stderr(ServiceIdentity::TEST, None);
         }
     });
 }
 
-fn init_with_dir(log_dir: &str, app_name: &str, dotenv_rust_log: Option<&str>) {
+fn init_with_dir(log_dir: &str, identity: ServiceIdentity<'_>, dotenv_rust_log: Option<&str>) {
     let log_dir_path = Path::new(log_dir);
     if !log_dir_path.exists()
         && let Err(error) = std::fs::create_dir_all(log_dir_path)
     {
         eprintln!("Failed to create log directory '{log_dir}': {error}");
-        init_stderr(dotenv_rust_log);
+        init_stderr(identity, dotenv_rust_log);
         return;
     }
 
-    let file_stem = log_file_stem(app_name);
+    let file_stem = log_file_stem(identity.app_name);
     let latest_log_file = latest_log_file_path(log_dir_path, &file_stem);
     // Keep a stable Latest filename for users while preserving the previous session
     // before the new logger appends current-session output.
@@ -204,7 +217,7 @@ fn init_with_dir(log_dir: &str, app_name: &str, dotenv_rust_log: Option<&str>) {
         );
     }
     rotate_logs(log_dir_path, &file_stem);
-    init_with_file(&latest_log_file, dotenv_rust_log);
+    init_with_file(&latest_log_file, identity, dotenv_rust_log);
 }
 
 fn rotate_logs(log_dir: &Path, file_stem: &str) {
@@ -436,7 +449,6 @@ fn resolve_release_log_dir(vendor: &str, app_name: &str) -> Option<PathBuf> {
     None
 }
 
-#[cfg(any(not(debug_assertions), test))]
 fn effective_vendor(vendor: &str) -> &str {
     let trimmed = vendor.trim();
     if trimmed.is_empty() {
@@ -446,17 +458,22 @@ fn effective_vendor(vendor: &str) -> &str {
     }
 }
 
-fn init_stderr(dotenv_rust_log: Option<&str>) {
+fn init_stderr(identity: ServiceIdentity<'_>, dotenv_rust_log: Option<&str>) {
     record_current_log_paths(None);
     announce_log_output("stderr");
-    let mut builder = Builder::from_default_env();
-    apply_default_filter(&mut builder, dotenv_rust_log);
-    builder.target(Target::Stderr);
-    let _ = builder.try_init();
+    crate::subscriber::install(
+        LogWriter::stderr_only(),
+        &filter_directives(dotenv_rust_log),
+        identity,
+    );
     crate::rt::start_drain_if_enabled();
 }
 
-fn init_with_file(log_file: impl AsRef<Path>, dotenv_rust_log: Option<&str>) {
+fn init_with_file(
+    log_file: impl AsRef<Path>,
+    identity: ServiceIdentity<'_>,
+    dotenv_rust_log: Option<&str>,
+) {
     let log_file = log_file.as_ref();
     announce_log_output(&log_file.to_string_lossy());
 
@@ -470,15 +487,16 @@ fn init_with_file(log_file: impl AsRef<Path>, dotenv_rust_log: Option<&str>) {
                 .canonicalize()
                 .unwrap_or_else(|_| log_file.to_path_buf());
             record_current_log_paths(Some(canonical_log_file));
-            let mut builder = Builder::from_default_env();
-            apply_default_filter(&mut builder, dotenv_rust_log);
-            builder.target(Target::Pipe(Box::new(FileAndStderr::new(file))));
-            let _ = builder.try_init();
+            crate::subscriber::install(
+                LogWriter::file_and_stderr(file),
+                &filter_directives(dotenv_rust_log),
+                identity,
+            );
             crate::rt::start_drain_if_enabled();
         }
         Err(error) => {
             eprintln!("Failed to open log file '{}': {error}", log_file.display());
-            init_stderr(dotenv_rust_log);
+            init_stderr(identity, dotenv_rust_log);
         }
     }
 }
@@ -495,56 +513,26 @@ fn announce_log_output(destination: &str) {
     eprintln!("[wrac_log] output={destination}");
 }
 
-fn apply_default_filter(builder: &mut Builder, dotenv_rust_log: Option<&str>) {
-    if std::env::var("RUST_LOG").is_err() {
-        #[cfg(debug_assertions)]
-        if let Some(rust_log) = dotenv_rust_log.filter(|value| !value.trim().is_empty()) {
-            builder.parse_filters(rust_log);
-            return;
-        }
-
-        builder.filter_level(default_level_filter());
+fn filter_directives(dotenv_rust_log: Option<&str>) -> String {
+    if let Ok(rust_log) = std::env::var("RUST_LOG") {
+        return rust_log;
     }
-}
-
-fn default_level_filter() -> LevelFilter {
     #[cfg(debug_assertions)]
-    {
-        LevelFilter::Debug
+    if let Some(rust_log) = dotenv_rust_log.filter(|value| !value.trim().is_empty()) {
+        return rust_log.to_string();
     }
     #[cfg(not(debug_assertions))]
-    {
-        LevelFilter::Info
-    }
+    let _ = dotenv_rust_log;
+    DEFAULT_FILTER_DIRECTIVES.to_string()
 }
 
-struct FileAndStderr {
-    file: Arc<Mutex<std::fs::File>>,
-}
+#[cfg(debug_assertions)]
+const DEFAULT_FILTER_DIRECTIVES: &str = "debug";
 
-impl FileAndStderr {
-    fn new(file: std::fs::File) -> Self {
-        Self {
-            file: Arc::new(Mutex::new(file)),
-        }
-    }
-}
+#[cfg(not(debug_assertions))]
+const DEFAULT_FILTER_DIRECTIVES: &str = "debug";
 
-impl Write for FileAndStderr {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        std::io::stderr().write_all(buf)?;
-        let mut file = self.file.lock().unwrap();
-        file.write_all(buf)?;
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        std::io::stderr().flush()?;
-        let mut file = self.file.lock().unwrap();
-        file.flush()
-    }
-}
-
+#[cfg(any(debug_assertions, test))]
 fn get_test_name() -> String {
     std::thread::current()
         .name()

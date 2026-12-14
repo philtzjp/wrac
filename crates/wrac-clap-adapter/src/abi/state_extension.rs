@@ -18,6 +18,7 @@ const MAX_STATE_BYTES: usize = 64 * 1024 * 1024;
 // so only the thread-safe state capability fixed at instance creation is called.
 unsafe extern "C" fn state_save(plugin: *const clap_plugin, stream: *const clap_ostream) -> bool {
     ffi_bool(|| {
+        let _host_call = tracing::info_span!(target: "wrac::host", "wrac.state.save").entered();
         if stream.is_null() {
             log::warn!("state.save: null stream");
             return false;
@@ -52,6 +53,7 @@ unsafe extern "C" fn state_save(plugin: *const clap_plugin, stream: *const clap_
 
 unsafe extern "C" fn state_load(plugin: *const clap_plugin, stream: *const clap_istream) -> bool {
     ffi_bool(|| {
+        let _host_call = tracing::info_span!(target: "wrac::host", "wrac.state.load").entered();
         if stream.is_null() {
             log::warn!("state.load: null stream");
             return false;

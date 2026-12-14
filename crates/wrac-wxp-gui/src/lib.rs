@@ -14,7 +14,8 @@ mod session;
 mod window;
 
 pub use commands::{
-    register_clipboard_commands, register_native_cursor_bridge_commands, register_resize_commands,
+    register_clipboard_commands, register_native_cursor_bridge_commands,
+    register_problem_report_commands, register_resize_commands,
 };
 pub use controller::{GuiSizeLimits, WxpGuiController, WxpGuiResizeHandle};
 pub use dpi::HostGuiSizeUnit;

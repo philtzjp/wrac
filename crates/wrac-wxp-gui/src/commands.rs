@@ -6,8 +6,10 @@
 
 mod clipboard;
 mod cursor;
+mod problem_report;
 mod resize;
 
 pub use clipboard::register_clipboard_commands;
 pub use cursor::register_native_cursor_bridge_commands;
+pub use problem_report::register_problem_report_commands;
 pub use resize::register_resize_commands;

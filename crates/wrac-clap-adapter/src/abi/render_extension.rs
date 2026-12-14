@@ -28,6 +28,7 @@ unsafe extern "C" fn render_has_hard_realtime_requirement(plugin: *const clap_pl
 
 unsafe extern "C" fn render_set(plugin: *const clap_plugin, mode: clap_plugin_render_mode) -> bool {
     ffi_bool(|| {
+        let _host_call = tracing::info_span!(target: "wrac::host", "wrac.render.set").entered();
         let Some(instance) = (unsafe { PluginInstance::from_plugin(plugin) }) else {
             log::warn!("render.set: missing plugin instance mode={mode}");
             return false;

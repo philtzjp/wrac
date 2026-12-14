@@ -9,9 +9,28 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-env_logger = "0.11"
 log = "0.4"
+sentry = { version = "0.49.3", default-features = false, features = [
+  "backtrace",
+  "contexts",
+  "debug-images",
+  "logs",
+  "metrics",
+  "panic",
+  "tracing",
+  "ureq",
+  "rustls",
+] }
 time = { version = "0.3", features = ["formatting", "local-offset", "macros"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = [
+  "env-filter",
+  "fmt",
+  "registry",
+  "std",
+  "tracing-log",
+] }
 
 [lints]
 workspace = true
+
