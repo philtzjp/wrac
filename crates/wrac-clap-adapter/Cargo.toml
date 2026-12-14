@@ -17,8 +17,5 @@ tracing = "0.1.44"
 wrac-host-context = { workspace = true }
 wrac-log = { workspace = true }
 
-[features]
-otel = ["wrac-log/otel"]
-
 [lints]
 workspace = true

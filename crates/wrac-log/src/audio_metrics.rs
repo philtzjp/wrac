@@ -53,7 +53,6 @@ pub fn take_audio_process_peak_load() -> f64 {
     PROCESS_PEAK_LOAD_PPM.swap(0, Ordering::Relaxed) as f64 / PARTS_PER_MILLION
 }
 
-#[cfg_attr(not(feature = "otel"), allow(dead_code))]
 pub(crate) fn enable_audio_metrics() {
     AUDIO_METRICS_ENABLED.store(true, Ordering::Relaxed);
 }

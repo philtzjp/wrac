@@ -6,12 +6,11 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Layer, Registry};
 
-const EXPORT_TRANSPORT_TARGETS: &[&str] = &["reqwest", "hyper", "hyper_util", "h2", "tower"];
+const EXPORT_TRANSPORT_TARGETS: &[&str] = &["sentry", "ureq", "rustls"];
 
 pub(crate) type BoxedLayer = Box<dyn Layer<Registry> + Send + Sync>;
 
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(not(feature = "otel"), allow(dead_code))]
 pub(crate) struct ServiceIdentity<'a> {
     pub(crate) vendor: &'a str,
     pub(crate) app_name: &'a str,
@@ -67,7 +66,7 @@ pub(crate) fn install(writer: LogWriter, filter_directives: &str, identity: Serv
         .boxed();
 
     let mut layers: Vec<BoxedLayer> = vec![file_layer];
-    layers.extend(telemetry_layers(filter_directives, identity));
+    layers.extend(crate::telemetry::layers(identity));
 
     if let Err(error) = Registry::default().with(layers).try_init() {
         eprintln!("[wrac_log] failed to install the tracing subscriber: {error}");
@@ -84,15 +83,4 @@ fn file_filter_directives(filter_directives: &str) -> String {
 
 pub(crate) fn env_filter(filter_directives: &str) -> EnvFilter {
     EnvFilter::builder().parse_lossy(filter_directives)
-}
-
-#[cfg(feature = "otel")]
-fn telemetry_layers(filter_directives: &str, identity: ServiceIdentity<'_>) -> Vec<BoxedLayer> {
-    crate::otel::layers(filter_directives, identity)
-}
-
-#[cfg(not(feature = "otel"))]
-fn telemetry_layers(filter_directives: &str, identity: ServiceIdentity<'_>) -> Vec<BoxedLayer> {
-    let _ = (filter_directives, identity);
-    Vec::new()
 }

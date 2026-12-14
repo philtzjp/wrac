@@ -204,7 +204,9 @@ pub(crate) fn build_rust_plugin(
             .arg(build.cargo_target_dir(ctx))
             .arg("--manifest-path")
             .arg(ctx.plugin_manifest());
-        command.args(profile.cargo_flags());
+        if let Some(flag) = profile.cargo_flag() {
+            command.arg(flag);
+        }
         if ctx.platform == Platform::Macos {
             // Respect CI and user environment variables; inject the template's safe default only when unset.
             command.env(
@@ -255,7 +257,9 @@ fn build_rust_plugin_universal(
             .arg(&target_dir)
             .arg("--manifest-path")
             .arg(ctx.plugin_manifest());
-        command.args(profile.cargo_flags());
+        if let Some(flag) = profile.cargo_flag() {
+            command.arg(flag);
+        }
         command.env(
             "MACOSX_DEPLOYMENT_TARGET",
             env_value_or("MACOSX_DEPLOYMENT_TARGET", "11.0"),

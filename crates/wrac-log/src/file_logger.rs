@@ -533,7 +533,7 @@ fn filter_directives(dotenv_rust_log: Option<&str>) -> String {
 const DEFAULT_FILTER_DIRECTIVES: &str = "debug";
 
 #[cfg(not(debug_assertions))]
-const DEFAULT_FILTER_DIRECTIVES: &str = "info";
+const DEFAULT_FILTER_DIRECTIVES: &str = "debug";
 
 #[cfg(any(debug_assertions, test))]
 fn get_test_name() -> String {

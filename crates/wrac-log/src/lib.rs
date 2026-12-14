@@ -6,10 +6,10 @@
 
 mod audio_metrics;
 mod file_logger;
-#[cfg(feature = "otel")]
-mod otel;
+mod problem_report;
 mod rt;
 mod subscriber;
+mod telemetry;
 
 pub use audio_metrics::{
     AudioProcessTotals, audio_metrics_enabled, audio_process_totals, record_audio_process,
@@ -19,13 +19,19 @@ pub use file_logger::{
     DEFAULT_LOG_VENDOR, RecentLogFilesOptions, collect_recent_log_files, current_log_dir,
     current_log_file, init_impl, init_test, init_with_vendor_impl, init_with_version_impl,
 };
-#[doc(hidden)]
-pub use tracing as __tracing;
+pub use problem_report::{
+    ProblemReportError, ProblemReportStatus, begin_plugin_session, end_plugin_session,
+    previous_session_ended_abnormally, problem_report_status, send_problem_report,
+};
 
-/// Sends buffered spans, logs, and metrics to the OTLP endpoint in `otel` builds.
+/// Sends buffered errors, spans, logs, and metrics to Sentry.
 pub fn flush_telemetry() {
-    #[cfg(feature = "otel")]
-    otel::flush();
+    telemetry::flush_default();
+}
+
+/// Attaches a tag to every event sent to Sentry from this plugin binary.
+pub fn set_telemetry_tag(key: &str, value: &str) {
+    telemetry::set_tag(key, value);
 }
 #[doc(hidden)]
 pub use rt::write_rt_log as __write_rt_log;

@@ -1,5 +1,3 @@
-const DEBUG_TELEMETRY_FEATURE: &str = "wrac-clap-adapter/otel";
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BuildProfile {
     Debug,
@@ -11,10 +9,10 @@ impl BuildProfile {
         if release { Self::Release } else { Self::Debug }
     }
 
-    pub(crate) fn cargo_flags(self) -> &'static [&'static str] {
+    pub(crate) fn cargo_flag(self) -> Option<&'static str> {
         match self {
-            Self::Debug => &["--features", DEBUG_TELEMETRY_FEATURE],
-            Self::Release => &["--release"],
+            Self::Debug => None,
+            Self::Release => Some("--release"),
         }
     }
 

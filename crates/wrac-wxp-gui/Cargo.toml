@@ -11,6 +11,7 @@ publish = false
 
 [dependencies]
 directories = "5"
+futures-channel = "0.3"
 log = "0.4"
 novonotes_run_loop = { workspace = true }
 parking_lot = "0.12"
@@ -21,6 +22,7 @@ tracing = "0.1.44"
 url = "2"
 wrac-clap-adapter = { workspace = true }
 wrac-host-context = { workspace = true }
+wrac-log = { workspace = true }
 wry = { git = "https://github.com/novonotes/wxp.git", rev = "db0db1c0ba795fd434a981c903dcd882b638e5ed", version = "0.55.1", default-features = false, features = [
   "tracing",
 ] }

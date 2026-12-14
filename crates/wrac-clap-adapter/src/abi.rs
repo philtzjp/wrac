@@ -7,7 +7,7 @@ use std::cell::UnsafeCell;
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Instant;
 
 use clap_sys::ext::audio_ports::CLAP_EXT_AUDIO_PORTS;
@@ -90,6 +90,8 @@ const WRAC_PLUGIN_MAIN_THREAD_HOOK: &CStr = c"com.novonotes.wrac.plugin-main-thr
 /// instance creation. Without this separation, a wrapper that re-enters a query during
 /// `activate()` would fail to acquire the core lock and return "no parameters" or "state
 /// save failed" to the host — no crash, but project data and routing can be corrupted.
+static LIVE_PLUGIN_INSTANCES: AtomicUsize = AtomicUsize::new(0);
+
 pub(crate) struct PluginInstance {
     plugin: clap_plugin,
     registration: &'static EntryRegistration,
@@ -172,6 +174,8 @@ impl PluginInstance {
             host_context.plugin_format.as_str(),
             clap_host_name.as_deref().unwrap_or("")
         );
+        wrac_log::set_telemetry_tag("host", &host_context.host.display_name);
+        wrac_log::set_telemetry_tag("plugin.format", host_context.plugin_format.as_str());
         // Freeze capabilities here, before callbacks begin. Waiting on the core lock
         // inside get_extension would make us dependent on host re-entry order. The Arc
         // is just an entry point; the source of truth remains in the plugin's store.
@@ -642,6 +646,8 @@ pub(crate) unsafe extern "C" fn factory_create_plugin(
         instance.plugin.plugin_data = instance_ptr.cast();
         let plugin_ptr = &instance.plugin as *const clap_plugin;
         let _ = Box::into_raw(instance);
+        LIVE_PLUGIN_INSTANCES.fetch_add(1, Ordering::AcqRel);
+        wrac_log::begin_plugin_session();
         tracing::info!(
             target: "wrac::host",
             plugin_id,
@@ -696,6 +702,10 @@ unsafe extern "C" fn plugin_destroy(plugin: *const clap_plugin) {
         }
         if detach_in_adapter {
             registration.entry.detach_main_thread();
+        }
+        if LIVE_PLUGIN_INSTANCES.fetch_sub(1, Ordering::AcqRel) == 1 {
+            wrac_log::end_plugin_session();
+            wrac_log::flush_telemetry();
         }
     });
 }
