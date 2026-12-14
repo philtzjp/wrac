@@ -83,6 +83,8 @@ impl WxpWebViewSession {
             config.initial_size.height
         );
 
+        crate::commands::register_problem_report_commands(&command_handler);
+
         let data_dir = webview_data_dir(config.plugin_id);
         std::fs::create_dir_all(&data_dir)
             .map_err(|_| PluginError::Message("failed to create GUI data directory"))?;

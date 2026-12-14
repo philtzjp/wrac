@@ -34,9 +34,6 @@ pub fn init_with_vendor_impl(manifest_dir: Option<&'static str>, vendor: &str, a
     init_with_version_impl(manifest_dir, None, vendor, app_name);
 }
 
-/// Implementation for [`crate::init!`] that also records the plugin version.
-///
-/// The version is attached to telemetry as `service.version` in `otel` builds.
 pub fn init_with_version_impl(
     manifest_dir: Option<&'static str>,
     version: Option<&'static str>,

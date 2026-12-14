@@ -24,12 +24,10 @@ pub use problem_report::{
     previous_session_ended_abnormally, problem_report_status, send_problem_report,
 };
 
-/// Sends buffered errors, spans, logs, and metrics to Sentry.
 pub fn flush_telemetry() {
     telemetry::flush_default();
 }
 
-/// Attaches a tag to every event sent to Sentry from this plugin binary.
 pub fn set_telemetry_tag(key: &str, value: &str) {
     telemetry::set_tag(key, value);
 }

@@ -1,12 +1,6 @@
 use serde_json::json;
 use wxp::WxpCommandHandler;
 
-/// Registers the commands behind the shared "Report a problem" form.
-///
-/// `get_problem_report_status` tells the frontend whether reports can be sent and whether
-/// the previous session ended while a plugin instance was still alive.
-/// `send_problem_report` uploads the recent log files with the user's comment. The upload
-/// runs on a worker thread so the GUI run loop stays responsive.
 pub fn register_problem_report_commands(command_handler: &WxpCommandHandler) {
     command_handler.register_sync("get_problem_report_status", |_| {
         let status = wrac_log::problem_report_status();
