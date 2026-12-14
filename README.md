@@ -53,6 +53,35 @@ fn main() -> wrac_xtask::Result<()> {
 }
 ```
 
+## Design notes
+
+### `wrac-clap-adapter`
+
+Defines the traits each product crate implements and maps them to the CLAP ABI. Conversion to VST3 / AU / AAX is the responsibility of `clap-wrapper`.
+
+When a CLAP plugin runs through `clap-wrapper` in a VST3 / AU / AAX host, the host may break CLAP's thread annotations (`[main-thread]`, `[audio-thread]`, `[thread-safe]`) and call-order guarantees, for example by calling `[main-thread]` queries from another thread. The adapter handles these cases with locks and panic catching, without exposing `unsafe` to product code.
+
+The design for a safe, low-level CLAP wrapper is inspired by `clack`, in particular its approach to extension boundaries and audio buffer access. The crate does not derive from `clack`'s code; it is an independent implementation built directly on `clap-sys`.
+
+Known limitations:
+
+- `audio-ports`: exposes current port metadata only; dynamic port rescan notifications are not supported
+- `configurable-audio-ports`: only layout negotiation while inactive is supported
+- `params`: value rescan after state restore is supported, but a dynamic rescan API for the parameter schema itself is not provided
+- Output event batching helpers are minimal (sample-accurate event ordering is the product's responsibility)
+- The `audio-ports-activation` extension is not implemented
+- Typed factories other than plugin factory and AUv2 wrapper info are not implemented
+
+### `wrac-wxp-gui`
+
+Converts the host window handle from `wrac-clap-adapter` into `raw-window-handle` types for wxp, and holds the WebView runtime on the host UI thread.
+
+- `set_parent()` fixes the UI thread, and the GUI runtime is created on that thread when `show()` is called
+- A single host UI thread per process is assumed; hosts that use multiple UI threads are unsupported and fail
+- Floating windows are not handled
+
+The crates are an implementation example, not a general-purpose framework, and do not provide API backwards compatibility or migration support.
+
 ## Verification
 
 ```sh
