@@ -54,12 +54,9 @@ pub struct WxpWebViewConfig {
 /// WebContext drop ordering. Timers, state sync, command registration, and parameter
 /// notification stay in product runtimes so each GUI can choose its own sync strategy.
 pub struct WxpWebViewSession {
-    // WebView teardown can touch the context, so Drop sequences these fields explicitly.
     web_view: Option<WxpWebView>,
     wxp_context: Option<WebContext>,
-    // wxp expects the command handler to be owned externally, so keep it alive with the WebView.
     command_handler: Rc<WxpCommandHandler>,
-    host_size: GuiSize,
     logical_size: LogicalSize<f64>,
     limits: GuiSizeLimits,
     dpi_converter: DpiConverter,
@@ -92,10 +89,10 @@ impl WxpWebViewSession {
 
         let mut wxp_context = WebContext::new(data_dir);
         let dpi_converter = DpiConverter::with_host_size_unit(1.0, config.host_size_unit);
-        // Convert initial bounds here so product runtimes never need host- or
-        // platform-specific DPI branches.
-        let host_size = clamp_size(config.initial_size, config.limits);
-        let logical_size = dpi_converter.gui_size_to_logical(host_size);
+        let logical_size = clamp_logical_size(
+            dpi_converter.gui_size_to_logical(config.initial_size),
+            config.limits,
+        );
         let bounds = dpi_converter.create_webview_bounds(logical_size);
 
         let builder = match config.frontend {
@@ -155,7 +152,6 @@ impl WxpWebViewSession {
             web_view: Some(web_view),
             wxp_context: Some(wxp_context),
             command_handler,
-            host_size,
             logical_size,
             limits: config.limits,
             dpi_converter,
@@ -165,15 +161,12 @@ impl WxpWebViewSession {
     pub fn set_scale(&mut self, scale: f64) -> PluginResult<()> {
         log::debug!("setting wxp WebView scale: scale={scale}");
         self.dpi_converter.set_scale(scale);
-        // Hosts may not resend set_size after a scale change. Reapply bounds immediately
-        // so Linux physical bounds and macOS/Windows logical bounds do not keep stale scale.
-        self.logical_size = self.dpi_converter.gui_size_to_logical(self.host_size);
         self.apply_bounds()
     }
 
     pub fn set_size(&mut self, size: GuiSize) -> PluginResult<()> {
-        self.host_size = clamp_size(size, self.limits);
-        self.logical_size = self.dpi_converter.gui_size_to_logical(self.host_size);
+        self.logical_size =
+            clamp_logical_size(self.dpi_converter.gui_size_to_logical(size), self.limits);
         log::debug!(
             "setting wxp WebView size: requested_width={}, requested_height={}, applied_width={}, applied_height={}",
             size.width,
@@ -530,11 +523,13 @@ fn escape_js_string(value: &str) -> String {
     escaped
 }
 
-fn clamp_size(size: GuiSize, limits: GuiSizeLimits) -> GuiSize {
-    GuiSize {
-        width: size.width.clamp(limits.min.width, limits.max.width),
-        height: size.height.clamp(limits.min.height, limits.max.height),
-    }
+fn clamp_logical_size(size: LogicalSize<f64>, limits: GuiSizeLimits) -> LogicalSize<f64> {
+    LogicalSize::new(
+        size.width
+            .clamp(limits.min.width as f64, limits.max.width as f64),
+        size.height
+            .clamp(limits.min.height as f64, limits.max.height as f64),
+    )
 }
 
 fn webview_data_dir(plugin_id: &str) -> PathBuf {
@@ -579,12 +574,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn clamps_host_size_with_physical_limits() {
-        let clamped = clamp_size(
-            GuiSize {
-                width: 100,
-                height: 900,
-            },
+    fn clamps_logical_size_with_logical_limits() {
+        let clamped = clamp_logical_size(
+            LogicalSize::new(100.0, 900.0),
             GuiSizeLimits {
                 min: GuiSize {
                     width: 320,
@@ -597,8 +589,32 @@ mod tests {
             },
         );
 
-        assert_eq!(clamped.width, 320);
-        assert_eq!(clamped.height, 480);
+        assert_eq!(clamped.width, 320.0);
+        assert_eq!(clamped.height, 480.0);
+    }
+
+    #[test]
+    fn converts_physical_host_size_before_clamping_logical_limits() {
+        let dpi = DpiConverter::with_host_size_unit(2.0, HostGuiSizeUnit::PhysicalPixels);
+        let clamped = clamp_logical_size(
+            dpi.gui_size_to_logical(GuiSize {
+                width: 1520,
+                height: 940,
+            }),
+            GuiSizeLimits {
+                min: GuiSize {
+                    width: 760,
+                    height: 470,
+                },
+                max: GuiSize {
+                    width: 760,
+                    height: 470,
+                },
+            },
+        );
+
+        assert_eq!(clamped.width, 760.0);
+        assert_eq!(clamped.height, 470.0);
     }
 
     #[test]

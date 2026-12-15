@@ -40,12 +40,7 @@ pub struct WxpGuiController {
 }
 
 struct HostGuiLayout {
-    // Host-contract size value read by CLAP layout queries without entering the GUI runtime
-    // (not a copy of the runtime state).
-    accepted_size: AtomicGuiSize,
-    // Some wrappers call `set_size()` re-entrantly from within `request_resize()` (even
-    // when the return value is false). This revision counter lets the request side detect
-    // "the size the host confirmed" without holding the runtime lock or guessing the return value.
+    accepted_logical_size: AtomicGuiSize,
     accepted_size_revision: AtomicU64,
     limits: GuiSizeLimits,
     resize_policy: GuiResizePolicy,
@@ -304,8 +299,10 @@ fn schedule_runtime_creation(
             return;
         };
 
-        if let Err(error) = handle.set_size(size) {
-            log::warn!("wxp controller: posted runtime creation latest set_size failed: {error:?}");
+        if let Err(error) = handle.set_scale(scale) {
+            log::warn!(
+                "wxp controller: posted runtime creation latest set_scale failed: {error:?}"
+            );
             handle.destroy();
             runtime_for_callback.lock().last_runtime_destroyed_at = Some(Instant::now());
             schedule_pending_runtime_creation(
@@ -315,10 +312,8 @@ fn schedule_runtime_creation(
             );
             return;
         }
-        if let Err(error) = handle.set_scale(scale) {
-            log::warn!(
-                "wxp controller: posted runtime creation latest set_scale failed: {error:?}"
-            );
+        if let Err(error) = handle.set_size(size) {
+            log::warn!("wxp controller: posted runtime creation latest set_size failed: {error:?}");
             handle.destroy();
             runtime_for_callback.lock().last_runtime_destroyed_at = Some(Instant::now());
             schedule_pending_runtime_creation(
@@ -561,7 +556,7 @@ fn latest_runtime_creation_inputs(
     if session.generation != generation {
         return None;
     }
-    Some((layout.accepted_size(), session.scale))
+    Some((layout.accepted_size(session.scale), session.scale))
 }
 
 fn latest_runtime_state(
@@ -574,7 +569,11 @@ fn latest_runtime_state(
     if session.generation != generation {
         return None;
     }
-    Some((session.visible, layout.accepted_size(), session.scale))
+    Some((
+        session.visible,
+        layout.accepted_size(session.scale),
+        session.scale,
+    ))
 }
 
 fn finish_runtime_creation_requested_destroy(
@@ -603,7 +602,7 @@ impl HostGuiLayout {
     fn new(size: GuiSize, limits: GuiSizeLimits, resize_policy: GuiResizePolicy) -> Self {
         let size = clamp_size_with_limits(size, limits);
         Self {
-            accepted_size: AtomicGuiSize::new(size),
+            accepted_logical_size: AtomicGuiSize::new(size),
             accepted_size_revision: AtomicU64::new(0),
             limits,
             resize_policy,
@@ -611,21 +610,32 @@ impl HostGuiLayout {
         }
     }
 
-    fn accepted_size(&self) -> GuiSize {
-        self.accepted_size.load()
+    fn accepted_logical_size(&self) -> GuiSize {
+        self.accepted_logical_size.load()
     }
 
-    fn clamp_size(&self, size: GuiSize) -> GuiSize {
-        clamp_size_with_limits(size, self.limits)
-    }
-
-    fn clamp_logical_size(&self, size: LogicalSize<f64>, scale: f64) -> LogicalSize<f64> {
+    fn accepted_size(&self, scale: f64) -> GuiSize {
+        let logical = self.accepted_logical_size();
         let dpi = DpiConverter::with_host_size_unit(scale, self.host_size_unit());
-        // Resize commands receive frontend logical pixels. Convert through the host
-        // boundary unit before clamping so limits remain comparable to host callbacks.
-        let physical = dpi.logical_size_to_gui(size);
-        let clamped = clamp_size_with_limits(physical, self.limits);
-        dpi.gui_size_to_logical(clamped)
+        dpi.logical_size_to_gui(LogicalSize::new(
+            logical.width as f64,
+            logical.height as f64,
+        ))
+    }
+
+    fn clamp_host_size(&self, size: GuiSize, scale: f64) -> GuiSize {
+        let dpi = DpiConverter::with_host_size_unit(scale, self.host_size_unit());
+        let logical = self.clamp_logical_size(dpi.gui_size_to_logical(size));
+        dpi.logical_size_to_gui(logical)
+    }
+
+    fn clamp_logical_size(&self, size: LogicalSize<f64>) -> LogicalSize<f64> {
+        LogicalSize::new(
+            size.width
+                .clamp(self.limits.min.width as f64, self.limits.max.width as f64),
+            size.height
+                .clamp(self.limits.min.height as f64, self.limits.max.height as f64),
+        )
     }
 
     fn set_host_size_unit(&self, unit: HostGuiSizeUnit) {
@@ -636,9 +646,19 @@ impl HostGuiLayout {
         HostGuiSizeUnit::from_u8(self.host_size_unit.load(Ordering::Relaxed))
     }
 
-    fn store_accepted_size(&self, size: GuiSize) {
-        self.accepted_size.store(size);
+    fn store_accepted_logical_size(&self, size: GuiSize) {
+        self.accepted_logical_size
+            .store(clamp_size_with_limits(size, self.limits));
         self.accepted_size_revision.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn store_accepted_host_size(&self, size: GuiSize, scale: f64) {
+        let dpi = DpiConverter::with_host_size_unit(scale, self.host_size_unit());
+        let logical = self.clamp_logical_size(dpi.gui_size_to_logical(size));
+        self.store_accepted_logical_size(GuiSize {
+            width: logical.width.round() as u32,
+            height: logical.height.round() as u32,
+        });
     }
 
     fn accepted_size_revision(&self) -> u64 {
@@ -688,7 +708,7 @@ impl WxpGuiResizeHandle {
         // API is a host GUI extension. Keep the "GUI command only" threading contract at the
         // command registration boundary rather than making this a generic background-thread API.
         let scale = *self.scale.lock();
-        let logical_size = self.layout.clamp_logical_size(requested, scale);
+        let logical_size = self.layout.clamp_logical_size(requested);
         let dpi = DpiConverter::with_host_size_unit(scale, self.layout.host_size_unit());
         let gui_size = dpi.logical_size_to_gui(logical_size);
 
@@ -696,32 +716,26 @@ impl WxpGuiResizeHandle {
         let resize_result = host_gui_resize_requester.request_resize(gui_size);
         let current_revision = self.layout.accepted_size_revision();
 
-        // Logic's AUv2 wrapper applies the NSView frame inside `request_resize()`, calls
-        // `set_size()` re-entrantly, and then returns false to CLAP. Treat that re-entrant
-        // `set_size()` as the ground truth. Optimistically resizing the WebView here would
-        // race geometry with the host and cause visual jitter during grip dragging.
         if current_revision != previous_revision {
-            return Ok(dpi.gui_size_to_logical(self.layout.accepted_size()));
+            let accepted = self.layout.accepted_logical_size();
+            return Ok(LogicalSize::new(
+                accepted.width as f64,
+                accepted.height as f64,
+            ));
         }
 
         match resize_result {
             Ok(()) => {
-                // Some hosts accept the request but never call `set_size()`. In that case,
-                // update the WebView directly without waiting for an async callback.
-                // Pass `WebViewDispatch` rather than the native owner so the command handler
-                // can resize without extending the lifetime of a closing editor.
                 web_view
                     .post_set_bounds(dpi.create_webview_bounds(logical_size))
                     .map_err(|_| PluginError::Message("failed to resize webview"))?;
-                self.layout.store_accepted_size(gui_size);
+                self.layout.store_accepted_logical_size(GuiSize {
+                    width: logical_size.width.round() as u32,
+                    height: logical_size.height.round() as u32,
+                });
                 Ok(logical_size)
             }
-            Err(error) => {
-                // A genuine rejection is distinct from the AUv2 re-entry case above. Rather
-                // than speculatively moving the child WebView and rolling it back, keep the
-                // last host-confirmed size.
-                Err(error)
-            }
+            Err(error) => Err(error),
         }
     }
 }
@@ -898,6 +912,9 @@ impl PluginGuiExtension for WxpGuiController {
 
     fn set_scale(&self, scale: f64) -> PluginResult<()> {
         log::debug!("wxp controller: set_scale called: scale={scale}");
+        if !scale.is_finite() || scale <= 0.0 {
+            return Err(PluginError::Message("invalid GUI scale"));
+        }
         let (handle, scale) = {
             let mut state = self.runtime.lock();
             if let Some(session) = &mut state.session {
@@ -917,7 +934,8 @@ impl PluginGuiExtension for WxpGuiController {
     }
 
     fn get_size(&self) -> PluginResult<GuiSize> {
-        let size = self.layout.accepted_size();
+        let scale = *self.scale.lock();
+        let size = self.layout.accepted_size(scale);
         log::debug!(
             "wxp controller: get_size called: width={}, height={}",
             size.width,
@@ -935,12 +953,14 @@ impl PluginGuiExtension for WxpGuiController {
     }
 
     fn adjust_size(&self, size: GuiSize) -> PluginResult<GuiSize> {
-        Ok(self.layout.clamp_size(size))
+        let scale = *self.scale.lock();
+        Ok(self.layout.clamp_host_size(size, scale))
     }
 
     fn set_size(&self, requested_size: GuiSize) -> PluginResult<()> {
-        let size = self.layout.clamp_size(requested_size);
-        let previous_size = self.layout.accepted_size();
+        let scale = *self.scale.lock();
+        let size = self.layout.clamp_host_size(requested_size, scale);
+        let previous_size = self.layout.accepted_size(scale);
         let size_changed = previous_size.width != size.width || previous_size.height != size.height;
         let handle = {
             self.runtime
@@ -950,20 +970,11 @@ impl PluginGuiExtension for WxpGuiController {
                 .and_then(|session| session.handle.clone())
         };
 
-        // Some hosts repeatedly send the same size until the editor window settles.
-        // Re-applying identical bounds does not violate the contract but adds redundant
-        // geometry processing to the child view, making resize drags feel laggy. Size is
-        // still recorded below so re-entrant `request_resize()` detection can observe
-        // host callbacks.
         if let Some(handle) = handle {
             if size_changed {
                 handle.set_size(size)?;
             }
             if self.should_async_resync_bounds_after_set_size() {
-                // Cubase 10 on macOS can resize the host-owned editor window after
-                // delivering `set_size`, leaving the embedded child view one geometry
-                // step behind. Re-posting the latest accepted size lets the host finish
-                // its adjustment before wxp reapplies child bounds.
                 log::debug!(
                     "wxp controller: scheduling Cubase VST3 async bounds resync: width={}, height={}",
                     size.width,
@@ -972,7 +983,7 @@ impl PluginGuiExtension for WxpGuiController {
                 handle.post_set_size(size)?;
             }
         }
-        self.layout.store_accepted_size(size);
+        self.layout.store_accepted_host_size(size, scale);
         Ok(())
     }
 
@@ -1036,13 +1047,13 @@ impl PluginGuiExtension for WxpGuiController {
             return Err(PluginError::InvalidState);
         }
         session.parent = Some(parent);
-        // If `set_scale` arrived before `set_parent`, Cubase VST3 scale correction must
-        // wait until the native parent window is known.
-        session.scale = self.correct_host_scale(session.scale, Some(parent));
+        let corrected_scale = self.correct_host_scale(session.scale, Some(parent));
+        session.scale = corrected_scale;
         if let Some(parent_lease) = parent_lease {
             session.parent_lease = Some(parent_lease);
         }
         drop(state);
+        *self.scale.lock() = corrected_scale;
         // Only accept the parent and schedule WebView creation here. Deferring actual
         // creation outside the host lifecycle callback avoids create/destroy re-entry.
         // On failure, leave the session without a runtime and let a subsequent
@@ -1182,7 +1193,7 @@ mod tests {
     use wrac_host_context::DetectedHost;
 
     #[test]
-    fn clamps_logical_resize_request_in_physical_pixels() {
+    fn clamps_logical_resize_request_with_logical_limits() {
         let layout = HostGuiLayout::new(
             GuiSize {
                 width: 600,
@@ -1201,10 +1212,90 @@ mod tests {
             GuiResizePolicy::RESIZABLE,
         );
 
-        let clamped = layout.clamp_logical_size(LogicalSize::new(700.0, 100.0), 1.5);
+        let clamped = layout.clamp_logical_size(LogicalSize::new(1000.0, 100.0));
 
-        assert_eq!(clamped.width, 600.0);
-        assert_eq!(clamped.height, 200.0 / 1.5);
+        assert_eq!(clamped.width, 900.0);
+        assert_eq!(clamped.height, 200.0);
+    }
+
+    #[test]
+    fn scales_fixed_size_for_physical_pixel_hosts() {
+        let layout = HostGuiLayout::new(
+            GuiSize {
+                width: 760,
+                height: 470,
+            },
+            GuiSizeLimits {
+                min: GuiSize {
+                    width: 760,
+                    height: 470,
+                },
+                max: GuiSize {
+                    width: 760,
+                    height: 470,
+                },
+            },
+            GuiResizePolicy::RESIZABLE,
+        );
+
+        let scaled = layout.accepted_size(2.0);
+        assert_eq!((scaled.width, scaled.height), (1520, 940));
+
+        let clamped = layout.clamp_host_size(
+            GuiSize {
+                width: 1520,
+                height: 940,
+            },
+            2.0,
+        );
+        assert_eq!((clamped.width, clamped.height), (1520, 940));
+
+        layout.store_accepted_host_size(
+            GuiSize {
+                width: 1520,
+                height: 940,
+            },
+            2.0,
+        );
+        let logical = layout.accepted_logical_size();
+        assert_eq!((logical.width, logical.height), (760, 470));
+
+        let unscaled = layout.accepted_size(1.0);
+        assert_eq!((unscaled.width, unscaled.height), (760, 470));
+    }
+
+    #[test]
+    fn keeps_logical_point_hosts_unscaled() {
+        let layout = HostGuiLayout::new(
+            GuiSize {
+                width: 760,
+                height: 470,
+            },
+            GuiSizeLimits {
+                min: GuiSize {
+                    width: 760,
+                    height: 470,
+                },
+                max: GuiSize {
+                    width: 760,
+                    height: 470,
+                },
+            },
+            GuiResizePolicy::RESIZABLE,
+        );
+        layout.set_host_size_unit(HostGuiSizeUnit::LogicalPoints);
+
+        let accepted = layout.accepted_size(2.0);
+        assert_eq!((accepted.width, accepted.height), (760, 470));
+
+        let clamped = layout.clamp_host_size(
+            GuiSize {
+                width: 760,
+                height: 470,
+            },
+            2.0,
+        );
+        assert_eq!((clamped.width, clamped.height), (760, 470));
     }
 
     #[test]
