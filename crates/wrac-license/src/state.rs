@@ -54,11 +54,15 @@ impl ManagerState {
             .as_ref()
             .map(|stored| stored.license_key.clone());
         match &self.status {
-            LicenseStatus::Licensed { expires_at } => LicenseStateSnapshot {
+            LicenseStatus::Licensed {
+                expires_at,
+                registered_name,
+            } => LicenseStateSnapshot {
                 licensed: true,
                 reason: None,
                 message: "Registered.".to_string(),
                 license_key,
+                registered_name: registered_name.clone(),
                 expires_at: Some(*expires_at),
                 busy: self.busy,
                 error: self.last_error.clone(),
@@ -68,6 +72,7 @@ impl ManagerState {
                 reason: Some(reason.code()),
                 message: reason.message(),
                 license_key,
+                registered_name: None,
                 expires_at: None,
                 busy: self.busy,
                 error: self.last_error.clone(),

@@ -14,7 +14,10 @@ pub enum UnlicensedReason {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LicenseStatus {
-    Licensed { expires_at: u64 },
+    Licensed {
+        expires_at: u64,
+        registered_name: Option<String>,
+    },
     Unlicensed(UnlicensedReason),
 }
 
@@ -29,6 +32,7 @@ pub struct LicenseStateSnapshot {
     /// Human-readable status line for the license sheet.
     pub message: String,
     pub license_key: Option<String>,
+    pub registered_name: Option<String>,
     pub expires_at: Option<u64>,
     pub busy: bool,
     /// Error of the last register, deregister, or refresh attempt, if it failed.

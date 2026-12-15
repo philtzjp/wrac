@@ -48,7 +48,7 @@ impl LicenseEnvironment {
         plugin: LicensedPlugin,
         stored: &StoredLicense,
         now_unix_seconds: u64,
-    ) -> Result<u64, TokenVerificationError> {
+    ) -> Result<(u64, Option<String>), TokenVerificationError> {
         verify_token(
             &stored.token,
             &TokenExpectation {
@@ -59,7 +59,12 @@ impl LicenseEnvironment {
                 now_unix_seconds,
             },
         )
-        .map(|claims| claims.exp)
+        .map(|claims| {
+            (
+                claims.exp,
+                claims.user_name.filter(|name| !name.trim().is_empty()),
+            )
+        })
     }
 
     fn evaluate(
@@ -71,7 +76,10 @@ impl LicenseEnvironment {
         match stored {
             None => LicenseStatus::Unlicensed(UnlicensedReason::NotRegistered),
             Some(stored) => match self.verify(plugin, stored, now_unix_seconds) {
-                Ok(expires_at) => LicenseStatus::Licensed { expires_at },
+                Ok((expires_at, registered_name)) => LicenseStatus::Licensed {
+                    expires_at,
+                    registered_name,
+                },
                 Err(error) => LicenseStatus::Unlicensed(UnlicensedReason::TokenRejected(error)),
             },
         }
@@ -80,7 +88,7 @@ impl LicenseEnvironment {
 
 fn refresh_is_due(status: &LicenseStatus, now_unix_seconds: u64) -> bool {
     match status {
-        LicenseStatus::Licensed { expires_at } => {
+        LicenseStatus::Licensed { expires_at, .. } => {
             expires_at.saturating_sub(now_unix_seconds) <= REFRESH_WINDOW_SECONDS
         }
         LicenseStatus::Unlicensed(UnlicensedReason::TokenRejected(
@@ -119,7 +127,7 @@ impl LicenseManager {
             },
         };
         match &status {
-            LicenseStatus::Licensed { expires_at } => {
+            LicenseStatus::Licensed { expires_at, .. } => {
                 log::info!(
                     "license verified: plugin={}, expires_at={expires_at}",
                     plugin.license_id()
@@ -310,10 +318,10 @@ impl LicenseManager {
                 // Never store a token this build would reject.
                 environment
                     .verify(self.plugin, &stored, now_unix_seconds())
-                    .map(|expires_at| (stored, expires_at))
+                    .map(|(expires_at, registered_name)| (stored, expires_at, registered_name))
                     .map_err(LicenseServerError::IssuedTokenRejected)
             });
-        let (stored, expires_at) = match result {
+        let (stored, expires_at, registered_name) = match result {
             Ok(verified) => verified,
             Err(error) => return self.fail_operation(format!("{failure_prefix}: {error}")),
         };
@@ -326,7 +334,10 @@ impl LicenseManager {
         );
         let mut state = lock(&self.state);
         state.stored = Some(stored);
-        state.status = LicenseStatus::Licensed { expires_at };
+        state.status = LicenseStatus::Licensed {
+            expires_at,
+            registered_name,
+        };
         state.busy = false;
         state.last_error = None;
         self.gate.set_licensed(true);
@@ -384,9 +395,11 @@ mod tests {
     fn refreshes_within_seven_days_of_expiry() {
         let near = LicenseStatus::Licensed {
             expires_at: NOW + REFRESH_WINDOW_SECONDS,
+            registered_name: None,
         };
         let far = LicenseStatus::Licensed {
             expires_at: NOW + REFRESH_WINDOW_SECONDS + 1,
+            registered_name: None,
         };
         assert!(refresh_is_due(&near, NOW));
         assert!(!refresh_is_due(&far, NOW));

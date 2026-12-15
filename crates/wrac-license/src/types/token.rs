@@ -16,6 +16,8 @@ pub struct TokenClaims {
     pub license_key: String,
     pub plugin_id: String,
     pub machine_id: String,
+    #[serde(default)]
+    pub user_name: Option<String>,
     pub iss: String,
     pub aud: String,
     pub iat: u64,
