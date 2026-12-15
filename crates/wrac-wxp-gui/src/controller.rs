@@ -158,19 +158,25 @@ impl WxpGuiController {
     }
 
     fn correct_host_scale(&self, scale: f64, parent: Option<StoredParentWindow>) -> f64 {
-        if !is_cubase_vst3(&self.host_context) {
-            return scale;
+        if is_cubase_vst3(&self.host_context) {
+            let corrected = corrected_scale_for_parent(parent).unwrap_or(scale);
+            if (corrected - scale).abs() > f64::EPSILON {
+                log::info!(
+                    "wxp controller: corrected Cubase VST3 host scale from {scale} to {corrected}"
+                );
+            }
+            return corrected;
         }
-        // Cubase 10 on Windows has been observed to report integer VST3 scale factors
-        // even when the editor is hosted on a fractional-DPI monitor. The host parent
-        // HWND is the closest source of truth for the actual size conversion.
-        let corrected = corrected_scale_for_parent(parent).unwrap_or(scale);
-        if (corrected - scale).abs() > f64::EPSILON {
+        if (scale - 1.0).abs() <= f64::EPSILON
+            && let Some(inferred) =
+                inferred_scale_from_parent_client_rect(parent, self.layout.accepted_logical_size())
+        {
             log::info!(
-                "wxp controller: corrected Cubase VST3 host scale from {scale} to {corrected}"
+                "wxp controller: inferred Windows host scale from parent client rect: {scale} -> {inferred}"
             );
+            return inferred;
         }
-        corrected
+        scale
     }
 
     fn note_runtime_destroyed(&self) {
@@ -860,6 +866,72 @@ where
     Some(unsafe { std::mem::transmute_copy(&proc) })
 }
 
+#[cfg(windows)]
+fn inferred_scale_from_parent_client_rect(
+    parent: Option<StoredParentWindow>,
+    logical_size: GuiSize,
+) -> Option<f64> {
+    use std::sync::OnceLock;
+
+    use windows_sys::Win32::Foundation::{BOOL, HWND, RECT};
+
+    type GetClientRectFn = unsafe extern "system" fn(HWND, *mut RECT) -> BOOL;
+
+    if logical_size.width == 0 || logical_size.height == 0 {
+        return None;
+    }
+    let hwnd = parent?.win32_hwnd()? as HWND;
+    if hwnd.is_null() {
+        return None;
+    }
+
+    static GET_CLIENT_RECT: OnceLock<Option<GetClientRectFn>> = OnceLock::new();
+    let get_client_rect = (*GET_CLIENT_RECT
+        .get_or_init(|| unsafe { load_windows_proc(b"user32.dll\0", b"GetClientRect\0") }))?;
+
+    let mut rect = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    if unsafe { get_client_rect(hwnd, &mut rect as *mut RECT) } == 0 {
+        return None;
+    }
+    let width = rect.right - rect.left;
+    let height = rect.bottom - rect.top;
+    if width <= 0 || height <= 0 {
+        return None;
+    }
+    scale_from_parent_dimensions(width as u32, height as u32, logical_size)
+}
+
+#[cfg(not(windows))]
+fn inferred_scale_from_parent_client_rect(
+    _parent: Option<StoredParentWindow>,
+    _logical_size: GuiSize,
+) -> Option<f64> {
+    None
+}
+
+#[cfg(any(windows, test))]
+fn scale_from_parent_dimensions(
+    parent_width: u32,
+    parent_height: u32,
+    logical_size: GuiSize,
+) -> Option<f64> {
+    if logical_size.width == 0 || logical_size.height == 0 {
+        return None;
+    }
+    let scale_x = parent_width as f64 / logical_size.width as f64;
+    let scale_y = parent_height as f64 / logical_size.height as f64;
+    if scale_x > 1.05 && scale_y > 1.05 && (scale_x - scale_y).abs() < 0.05 {
+        Some((scale_x + scale_y) * 0.5)
+    } else {
+        None
+    }
+}
+
 #[cfg(not(windows))]
 fn corrected_scale_for_parent(_parent: Option<StoredParentWindow>) -> Option<f64> {
     None
@@ -1296,6 +1368,17 @@ mod tests {
             2.0,
         );
         assert_eq!((clamped.width, clamped.height), (760, 470));
+    }
+
+    #[test]
+    fn infers_scale_from_scaled_parent_client_dimensions() {
+        let logical = GuiSize {
+            width: 760,
+            height: 470,
+        };
+        assert_eq!(scale_from_parent_dimensions(1520, 940, logical), Some(2.0));
+        assert_eq!(scale_from_parent_dimensions(760, 470, logical), None);
+        assert_eq!(scale_from_parent_dimensions(1520, 470, logical), None);
     }
 
     #[test]

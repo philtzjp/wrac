@@ -44,7 +44,7 @@ impl DpiConverter {
         Self {
             scale_factor,
             host_size_unit,
-            uses_logical: cfg!(any(target_os = "macos", target_os = "windows")),
+            uses_logical: cfg!(target_os = "macos"),
         }
     }
 
@@ -131,5 +131,15 @@ mod tests {
         let host = dpi.logical_size_to_gui(LogicalSize::new(320.0, 380.0));
         assert_eq!(host.width, 320);
         assert_eq!(host.height, 380);
+    }
+
+    #[test]
+    fn creates_physical_bounds_when_uses_logical_is_false() {
+        let mut dpi = DpiConverter::new(2.0);
+        dpi.uses_logical = false;
+        let bounds = dpi.create_webview_bounds(LogicalSize::new(760.0, 470.0));
+        let physical = bounds.size.to_physical::<u32>(1.0);
+
+        assert_eq!((physical.width, physical.height), (1520, 940));
     }
 }
