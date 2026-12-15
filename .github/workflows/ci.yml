@@ -1,16 +1,19 @@
-name: CI
+name: ci
 
 on:
-  push:
-    branches: [main]
   pull_request:
+    branches: [main]
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  ci:
-    uses: philtzjp/.github/.github/workflows/rust-ci.yml@5a15edd50be3fe746de2b374093b779889008796
+  verify:
+    uses: philtzjp/.github/.github/workflows/rust-ci.yml@0f156c3b9efe0ab8205afa4eff5a336392277760
     with:
       runs-on: macos-latest
       run-fmt: true
