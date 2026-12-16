@@ -18,6 +18,8 @@ pub struct TokenClaims {
     pub machine_id: String,
     #[serde(default)]
     pub user_name: Option<String>,
+    #[serde(default, alias = "latestVersion")]
+    pub latest_version: Option<String>,
     pub iss: String,
     pub aud: String,
     pub iat: u64,

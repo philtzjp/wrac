@@ -81,6 +81,7 @@ impl WxpWebViewSession {
         );
 
         crate::commands::register_problem_report_commands(&command_handler);
+        crate::commands::register_external_url_commands(&command_handler);
 
         let data_dir = webview_data_dir(config.plugin_id);
         std::fs::create_dir_all(&data_dir)

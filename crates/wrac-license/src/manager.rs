@@ -48,7 +48,7 @@ impl LicenseEnvironment {
         plugin: LicensedPlugin,
         stored: &StoredLicense,
         now_unix_seconds: u64,
-    ) -> Result<(u64, Option<String>), TokenVerificationError> {
+    ) -> Result<(u64, Option<String>, Option<String>), TokenVerificationError> {
         verify_token(
             &stored.token,
             &TokenExpectation {
@@ -63,6 +63,9 @@ impl LicenseEnvironment {
             (
                 claims.exp,
                 claims.user_name.filter(|name| !name.trim().is_empty()),
+                claims
+                    .latest_version
+                    .filter(|version| !version.trim().is_empty()),
             )
         })
     }
@@ -76,9 +79,10 @@ impl LicenseEnvironment {
         match stored {
             None => LicenseStatus::Unlicensed(UnlicensedReason::NotRegistered),
             Some(stored) => match self.verify(plugin, stored, now_unix_seconds) {
-                Ok((expires_at, registered_name)) => LicenseStatus::Licensed {
+                Ok((expires_at, registered_name, latest_version)) => LicenseStatus::Licensed {
                     expires_at,
                     registered_name,
+                    latest_version,
                 },
                 Err(error) => LicenseStatus::Unlicensed(UnlicensedReason::TokenRejected(error)),
             },
@@ -318,10 +322,12 @@ impl LicenseManager {
                 // Never store a token this build would reject.
                 environment
                     .verify(self.plugin, &stored, now_unix_seconds())
-                    .map(|(expires_at, registered_name)| (stored, expires_at, registered_name))
+                    .map(|(expires_at, registered_name, latest_version)| {
+                        (stored, expires_at, registered_name, latest_version)
+                    })
                     .map_err(LicenseServerError::IssuedTokenRejected)
             });
-        let (stored, expires_at, registered_name) = match result {
+        let (stored, expires_at, registered_name, latest_version) = match result {
             Ok(verified) => verified,
             Err(error) => return self.fail_operation(format!("{failure_prefix}: {error}")),
         };
@@ -337,6 +343,7 @@ impl LicenseManager {
         state.status = LicenseStatus::Licensed {
             expires_at,
             registered_name,
+            latest_version,
         };
         state.busy = false;
         state.last_error = None;
@@ -396,10 +403,12 @@ mod tests {
         let near = LicenseStatus::Licensed {
             expires_at: NOW + REFRESH_WINDOW_SECONDS,
             registered_name: None,
+            latest_version: None,
         };
         let far = LicenseStatus::Licensed {
             expires_at: NOW + REFRESH_WINDOW_SECONDS + 1,
             registered_name: None,
+            latest_version: None,
         };
         assert!(refresh_is_due(&near, NOW));
         assert!(!refresh_is_due(&far, NOW));

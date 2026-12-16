@@ -57,12 +57,14 @@ impl ManagerState {
             LicenseStatus::Licensed {
                 expires_at,
                 registered_name,
+                latest_version,
             } => LicenseStateSnapshot {
                 licensed: true,
                 reason: None,
                 message: "Registered.".to_string(),
                 license_key,
                 registered_name: registered_name.clone(),
+                latest_version: latest_version.clone(),
                 expires_at: Some(*expires_at),
                 busy: self.busy,
                 error: self.last_error.clone(),
@@ -73,6 +75,7 @@ impl ManagerState {
                 message: reason.message(),
                 license_key,
                 registered_name: None,
+                latest_version: None,
                 expires_at: None,
                 busy: self.busy,
                 error: self.last_error.clone(),
