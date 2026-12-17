@@ -10,6 +10,7 @@ mod server;
 mod state;
 mod store;
 mod token;
+mod updates;
 
 pub(crate) use client::LicenseServerClient;
 pub use error::{
@@ -26,3 +27,5 @@ pub use state::{LicenseStateSnapshot, LicenseStatus, UnlicensedReason};
 pub(crate) use store::StoredLicense;
 pub(crate) use token::TokenHeader;
 pub use token::{TokenClaims, TokenExpectation};
+pub use updates::{PluginUpdateChecker, PluginUpdateSnapshot, PluginVersionEntry};
+pub(crate) use updates::{PluginVersionsResponse, StoredPluginVersionsCache, UpdateCacheState};

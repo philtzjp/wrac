@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use wxp::WxpCommandHandler;
 
-use crate::types::LicenseManager;
+use crate::types::{LicenseManager, PluginUpdateChecker};
 
 pub fn register_license_commands(
     command_handler: &WxpCommandHandler,
@@ -40,5 +40,11 @@ pub fn register_license_commands(
     command_handler.register_async("deregister_license", move |_| {
         let operation = manager.deregister();
         async move { Ok::<_, String>(operation.await) }
+    });
+}
+
+pub fn register_update_check_command(command_handler: &WxpCommandHandler, plugin_id: &'static str) {
+    command_handler.register_sync("get_plugin_update_state", move |_| {
+        Ok::<_, String>(PluginUpdateChecker::shared().snapshot(plugin_id))
     });
 }

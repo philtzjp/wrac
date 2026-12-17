@@ -11,12 +11,15 @@ use std::process::ExitCode;
 
 const PUBLIC_KEY_ENV: &str = "WRAC_LICENSE_PUBLIC_KEY";
 const SERVER_URL_ENV: &str = "WRAC_LICENSE_SERVER_URL";
+const PLUGIN_VERSIONS_URL_ENV: &str = "WRAC_PLUGIN_VERSIONS_URL";
 const DEFAULT_SERVER_URL: &str = "https://license.philtz.com";
+const DEFAULT_PLUGIN_VERSIONS_URL: &str = "https://philtz.com/api/v1/plugins/versions";
 const PUBLIC_KEY_LENGTH: usize = 32;
 
 fn main() -> ExitCode {
     println!("cargo:rerun-if-env-changed={PUBLIC_KEY_ENV}");
     println!("cargo:rerun-if-env-changed={SERVER_URL_ENV}");
+    println!("cargo:rerun-if-env-changed={PLUGIN_VERSIONS_URL_ENV}");
     println!("cargo:rerun-if-changed=build.rs");
 
     match generate_embedded_configuration() {
@@ -55,12 +58,20 @@ fn generate_embedded_configuration() -> Result<(), String> {
             return Err(format!("{SERVER_URL_ENV} が UTF-8 ではありません"));
         }
     };
+    let plugin_versions_url = match env::var(PLUGIN_VERSIONS_URL_ENV) {
+        Ok(value) => validate_server_url(value.trim())?,
+        Err(env::VarError::NotPresent) => DEFAULT_PLUGIN_VERSIONS_URL.to_string(),
+        Err(env::VarError::NotUnicode(_)) => {
+            return Err(format!("{PLUGIN_VERSIONS_URL_ENV} が UTF-8 ではありません"));
+        }
+    };
 
     let out_dir =
         env::var("OUT_DIR").map_err(|error| format!("OUT_DIR is unavailable: {error}"))?;
     let generated = format!(
         "pub(crate) const EMBEDDED_PUBLIC_KEY_BYTES: Option<[u8; {PUBLIC_KEY_LENGTH}]> = {public_key:?};\n\
-         pub(crate) const LICENSE_SERVER_URL: &str = {server_url:?};\n"
+         pub(crate) const LICENSE_SERVER_URL: &str = {server_url:?};\n\
+         pub(crate) const PLUGIN_VERSIONS_URL: &str = {plugin_versions_url:?};\n"
     );
     fs::write(
         PathBuf::from(out_dir).join("embedded_license_configuration.rs"),

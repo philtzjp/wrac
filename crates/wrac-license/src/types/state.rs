@@ -17,7 +17,6 @@ pub enum LicenseStatus {
     Licensed {
         expires_at: u64,
         registered_name: Option<String>,
-        latest_version: Option<String>,
     },
     Unlicensed(UnlicensedReason),
 }
@@ -35,6 +34,7 @@ pub struct LicenseStateSnapshot {
     pub license_key: Option<String>,
     pub registered_name: Option<String>,
     pub latest_version: Option<String>,
+    pub update_url: Option<String>,
     pub expires_at: Option<u64>,
     pub busy: bool,
     /// Error of the last register, deregister, or refresh attempt, if it failed.

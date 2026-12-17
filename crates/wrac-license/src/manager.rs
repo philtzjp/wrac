@@ -10,8 +10,8 @@ use crate::store::{license_file_path, load_license, remove_license, save_license
 use crate::types::{
     DeregisterRequest, LicenseEnvironment, LicenseGate, LicenseManager, LicenseOperation,
     LicenseServerClient, LicenseServerError, LicenseStateSnapshot, LicenseStatus, LicensedPlugin,
-    ManagerState, RegisterRequest, StoredLicense, TokenExpectation, TokenVerificationError,
-    UnlicensedReason,
+    ManagerState, PluginUpdateChecker, RegisterRequest, StoredLicense, TokenExpectation,
+    TokenVerificationError, UnlicensedReason,
 };
 use crate::verify::verify_token;
 
@@ -48,7 +48,7 @@ impl LicenseEnvironment {
         plugin: LicensedPlugin,
         stored: &StoredLicense,
         now_unix_seconds: u64,
-    ) -> Result<(u64, Option<String>, Option<String>), TokenVerificationError> {
+    ) -> Result<(u64, Option<String>), TokenVerificationError> {
         verify_token(
             &stored.token,
             &TokenExpectation {
@@ -63,9 +63,6 @@ impl LicenseEnvironment {
             (
                 claims.exp,
                 claims.user_name.filter(|name| !name.trim().is_empty()),
-                claims
-                    .latest_version
-                    .filter(|version| !version.trim().is_empty()),
             )
         })
     }
@@ -79,10 +76,9 @@ impl LicenseEnvironment {
         match stored {
             None => LicenseStatus::Unlicensed(UnlicensedReason::NotRegistered),
             Some(stored) => match self.verify(plugin, stored, now_unix_seconds) {
-                Ok((expires_at, registered_name, latest_version)) => LicenseStatus::Licensed {
+                Ok((expires_at, registered_name)) => LicenseStatus::Licensed {
                     expires_at,
                     registered_name,
-                    latest_version,
                 },
                 Err(error) => LicenseStatus::Unlicensed(UnlicensedReason::TokenRejected(error)),
             },
@@ -112,6 +108,7 @@ impl LicenseManager {
             .or_insert_with(|| Arc::new(Self::load(plugin)))
             .clone();
         manager.refresh_if_due();
+        PluginUpdateChecker::shared().refresh_if_due();
         manager
     }
 
@@ -189,7 +186,13 @@ impl LicenseManager {
     pub fn snapshot(self: &Arc<Self>) -> LicenseStateSnapshot {
         self.reevaluate();
         self.refresh_if_due();
-        lock(&self.state).snapshot()
+        let state = lock(&self.state);
+        self.build_snapshot(&state)
+    }
+
+    fn build_snapshot(&self, state: &ManagerState) -> LicenseStateSnapshot {
+        let update = PluginUpdateChecker::shared().lookup(self.plugin.license_id());
+        state.snapshot(update)
     }
 
     /// Renews the token in the background when it expires within seven days or has
@@ -280,7 +283,7 @@ impl LicenseManager {
         }
         let mut state = lock(&self.state);
         if state.busy {
-            let mut snapshot = state.snapshot();
+            let mut snapshot = self.build_snapshot(&state);
             snapshot.error = Some("Another license operation is in progress.".to_string());
             return Some(LicenseOperation::ready(snapshot));
         }
@@ -292,7 +295,7 @@ impl LicenseManager {
     fn finished_with_error(&self, message: String) -> LicenseOperation {
         let mut state = lock(&self.state);
         state.last_error = Some(message);
-        LicenseOperation::ready(state.snapshot())
+        LicenseOperation::ready(self.build_snapshot(&state))
     }
 
     fn fail_operation(&self, message: String) -> LicenseStateSnapshot {
@@ -300,7 +303,7 @@ impl LicenseManager {
         let mut state = lock(&self.state);
         state.busy = false;
         state.last_error = Some(message);
-        state.snapshot()
+        self.build_snapshot(&state)
     }
 
     fn perform_register(&self, license_key: &str, failure_prefix: &str) -> LicenseStateSnapshot {
@@ -322,12 +325,10 @@ impl LicenseManager {
                 // Never store a token this build would reject.
                 environment
                     .verify(self.plugin, &stored, now_unix_seconds())
-                    .map(|(expires_at, registered_name, latest_version)| {
-                        (stored, expires_at, registered_name, latest_version)
-                    })
+                    .map(|(expires_at, registered_name)| (stored, expires_at, registered_name))
                     .map_err(LicenseServerError::IssuedTokenRejected)
             });
-        let (stored, expires_at, registered_name, latest_version) = match result {
+        let (stored, expires_at, registered_name) = match result {
             Ok(verified) => verified,
             Err(error) => return self.fail_operation(format!("{failure_prefix}: {error}")),
         };
@@ -343,12 +344,11 @@ impl LicenseManager {
         state.status = LicenseStatus::Licensed {
             expires_at,
             registered_name,
-            latest_version,
         };
         state.busy = false;
         state.last_error = None;
         self.gate.set_licensed(true);
-        state.snapshot()
+        self.build_snapshot(&state)
     }
 
     fn perform_deregister(&self) -> LicenseStateSnapshot {
@@ -386,7 +386,7 @@ impl LicenseManager {
         state.busy = false;
         state.last_error = None;
         self.gate.set_licensed(false);
-        state.snapshot()
+        self.build_snapshot(&state)
     }
 }
 
@@ -403,12 +403,10 @@ mod tests {
         let near = LicenseStatus::Licensed {
             expires_at: NOW + REFRESH_WINDOW_SECONDS,
             registered_name: None,
-            latest_version: None,
         };
         let far = LicenseStatus::Licensed {
             expires_at: NOW + REFRESH_WINDOW_SECONDS + 1,
             registered_name: None,
-            latest_version: None,
         };
         assert!(refresh_is_due(&near, NOW));
         assert!(!refresh_is_due(&far, NOW));
