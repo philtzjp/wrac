@@ -17,6 +17,7 @@ sentry = { version = "0.49.6", default-features = false, features = [
   "logs",
   "metrics",
   "panic",
+  "release-health",
   "tracing",
   "ureq",
   "rustls",

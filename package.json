@@ -5,10 +5,10 @@
   "scripts": {
     "postinstall": "[ -n \"$CI\" ] || [ ! -e .git ] || vp run skills || true",
     "prepare": "vp config",
-    "skills": "DISABLE_TELEMETRY=1 vp dlx skills add philtzjp/skills -a claude-code -a codex -a cursor -s github -s japanese -s monorepo -s conventions -y"
+    "skills": "DISABLE_TELEMETRY=1 vp dlx skills add philtzjp/skills -a claude-code -a codex -a cursor -s github -s japanese -s monorepo -s conventions -s sentry -y"
   },
   "devDependencies": {
-    "@startingpoint/config": "https://github.com/philtzjp/startingpoint/releases/download/v0.4.0/startingpoint-config-0.4.0.tgz",
+    "@startingpoint/config": "https://github.com/philtzjp/startingpoint/releases/download/v0.5.0/startingpoint-config-0.5.0.tgz",
     "@types/node": "26.6.12",
     "eslint-plugin-no-comments": "1.2.1",
     "fallow": "3.43.2",

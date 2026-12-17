@@ -21,26 +21,20 @@ const SENSITIVE_KEY_PATTERNS: &[&str] = &[
     "password",
     "authorization",
     "api_key",
+    "apikey",
     "cookie",
 ];
 const REDACTED_VALUE: &str = "[Filtered]";
 
 const COMPILE_TIME_SENTRY_DSN: Option<&str> = option_env!("WRAC_SENTRY_DSN");
+const TRACES_SAMPLE_RATE_ENV: &str = "WRAC_SENTRY_TRACES_SAMPLE_RATE";
+
+pub const DEFAULT_TRACES_SAMPLE_RATE: f32 = 0.05;
 
 #[cfg(debug_assertions)]
 const ENVIRONMENT: &str = "development";
 #[cfg(not(debug_assertions))]
 const ENVIRONMENT: &str = "production";
-
-#[cfg(debug_assertions)]
-const TRACES_SAMPLE_RATE: f32 = 1.0;
-#[cfg(not(debug_assertions))]
-const TRACES_SAMPLE_RATE: f32 = 0.1;
-
-#[cfg(debug_assertions)]
-const SENTRY_LOG_LEVEL: Level = Level::INFO;
-#[cfg(not(debug_assertions))]
-const SENTRY_LOG_LEVEL: Level = Level::WARN;
 
 static SENTRY_GUARD: OnceLock<sentry::ClientInitGuard> = OnceLock::new();
 static AUDIO_METRICS_WORKER: OnceLock<()> = OnceLock::new();
@@ -77,7 +71,9 @@ fn layers_with_config(
         }
     };
 
-    let guard = SENTRY_GUARD.get_or_init(|| sentry::init(client_options(dsn, identity)));
+    let traces_sample_rate = traces_sample_rate_from_env();
+    let guard = SENTRY_GUARD
+        .get_or_init(|| sentry::init(client_options(dsn, identity, traces_sample_rate)));
     if !guard.is_enabled() {
         eprintln!("[wrac_log] Sentry client could not be enabled");
         return Vec::new();
@@ -110,35 +106,72 @@ fn resolve_dsn(
     trimmed.parse::<sentry::types::Dsn>().map(Some)
 }
 
+fn resolve_traces_sample_rate(raw: Option<&str>) -> f32 {
+    let Some(raw) = raw else {
+        return DEFAULT_TRACES_SAMPLE_RATE;
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return DEFAULT_TRACES_SAMPLE_RATE;
+    }
+    match trimmed.parse::<f32>() {
+        Ok(rate) if rate.is_finite() => rate.clamp(0.0, 1.0),
+        _ => DEFAULT_TRACES_SAMPLE_RATE,
+    }
+}
+
+fn traces_sample_rate_from_env() -> f32 {
+    let raw = std::env::var(TRACES_SAMPLE_RATE_ENV).ok();
+    resolve_traces_sample_rate(raw.as_deref())
+}
+
+fn is_sentry_log_level(level: Level) -> bool {
+    matches!(level, Level::WARN | Level::ERROR)
+}
+
 fn sentry_layers() -> Vec<BoxedLayer> {
     vec![
-        SpanLayer::new()
-            .with_filter(filter_fn(|metadata| {
-                metadata.is_span() && is_plugin_target(metadata) && *metadata.level() <= Level::INFO
-            }))
-            .boxed(),
-        LogLayer::new()
-            .with_filter(filter_fn(|metadata| {
-                metadata.is_event()
-                    && is_plugin_target(metadata)
-                    && *metadata.level() <= SENTRY_LOG_LEVEL
-            }))
-            .boxed(),
-        BreadcrumbLayer::new()
-            .with_filter(filter_fn(|metadata| {
-                metadata.is_event()
-                    && is_plugin_target(metadata)
-                    && matches!(*metadata.level(), Level::WARN | Level::INFO)
-            }))
-            .boxed(),
-        ErrorLayer::new()
-            .with_filter(filter_fn(|metadata| {
-                metadata.is_event()
-                    && is_plugin_target(metadata)
-                    && *metadata.level() == Level::ERROR
-            }))
-            .boxed(),
+        sentry_span_layer(),
+        sentry_log_layer(),
+        sentry_breadcrumb_layer(),
+        sentry_error_layer(),
     ]
+}
+
+fn sentry_span_layer() -> BoxedLayer {
+    SpanLayer::new()
+        .with_filter(filter_fn(|metadata| {
+            metadata.is_span() && is_plugin_target(metadata) && *metadata.level() <= Level::INFO
+        }))
+        .boxed()
+}
+
+fn sentry_log_layer() -> BoxedLayer {
+    LogLayer::new()
+        .with_filter(filter_fn(|metadata| {
+            metadata.is_event()
+                && is_plugin_target(metadata)
+                && is_sentry_log_level(*metadata.level())
+        }))
+        .boxed()
+}
+
+fn sentry_breadcrumb_layer() -> BoxedLayer {
+    BreadcrumbLayer::new()
+        .with_filter(filter_fn(|metadata| {
+            metadata.is_event()
+                && is_plugin_target(metadata)
+                && matches!(*metadata.level(), Level::WARN | Level::INFO)
+        }))
+        .boxed()
+}
+
+fn sentry_error_layer() -> BoxedLayer {
+    ErrorLayer::new()
+        .with_filter(filter_fn(|metadata| {
+            metadata.is_event() && is_plugin_target(metadata) && *metadata.level() == Level::ERROR
+        }))
+        .boxed()
 }
 
 pub(crate) fn is_enabled() -> bool {
@@ -153,7 +186,11 @@ pub(crate) fn set_tag(key: &str, value: &str) {
 
 pub(crate) fn flush(timeout: Duration) -> bool {
     match SENTRY_GUARD.get() {
-        Some(guard) => guard.flush(Some(timeout)),
+        Some(guard) => {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(sentry::end_session));
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| guard.flush(Some(timeout))))
+                .unwrap_or(false)
+        }
         None => true,
     }
 }
@@ -164,11 +201,15 @@ pub(crate) fn flush_default() {
     }
 }
 
-fn client_options(dsn: sentry::types::Dsn, identity: ServiceIdentity<'_>) -> sentry::ClientOptions {
+fn client_options(
+    dsn: sentry::types::Dsn,
+    identity: ServiceIdentity<'_>,
+    traces_sample_rate: f32,
+) -> sentry::ClientOptions {
     let release = identity
         .version
         .map(|version| Cow::Owned(format!("{}@{version}", identity.app_name)));
-    let mut options = sentry::ClientOptions::default().traces_sample_rate(TRACES_SAMPLE_RATE);
+    let mut options = sentry::ClientOptions::default().traces_sample_rate(traces_sample_rate);
     options.dsn = Some(dsn);
     options.release = release;
     options.environment = Some(Cow::Borrowed(ENVIRONMENT));
@@ -472,5 +513,79 @@ mod tests {
         assert!(!is_disabled_flag("0"));
         assert!(!is_disabled_flag("false"));
         assert!(!is_disabled_flag(""));
+    }
+
+    #[test]
+    fn resolve_traces_sample_rate_uses_low_default_and_clamps_overrides() {
+        assert_eq!(DEFAULT_TRACES_SAMPLE_RATE, 0.05);
+        assert_eq!(resolve_traces_sample_rate(None), DEFAULT_TRACES_SAMPLE_RATE);
+        assert_eq!(
+            resolve_traces_sample_rate(Some("")),
+            DEFAULT_TRACES_SAMPLE_RATE
+        );
+        assert_eq!(
+            resolve_traces_sample_rate(Some("   ")),
+            DEFAULT_TRACES_SAMPLE_RATE
+        );
+        assert_eq!(
+            resolve_traces_sample_rate(Some("invalid")),
+            DEFAULT_TRACES_SAMPLE_RATE
+        );
+        assert_eq!(
+            resolve_traces_sample_rate(Some("NaN")),
+            DEFAULT_TRACES_SAMPLE_RATE
+        );
+        assert_eq!(
+            resolve_traces_sample_rate(Some("inf")),
+            DEFAULT_TRACES_SAMPLE_RATE
+        );
+        assert_eq!(
+            resolve_traces_sample_rate(Some("-inf")),
+            DEFAULT_TRACES_SAMPLE_RATE
+        );
+        assert_eq!(resolve_traces_sample_rate(Some("0")), 0.0);
+        assert_eq!(resolve_traces_sample_rate(Some(" 0.25 ")), 0.25);
+        assert_eq!(resolve_traces_sample_rate(Some("1.0")), 1.0);
+        assert_eq!(resolve_traces_sample_rate(Some("-0.5")), 0.0);
+        assert_eq!(resolve_traces_sample_rate(Some("2.5")), 1.0);
+    }
+
+    #[test]
+    fn client_options_applies_resolved_traces_sample_rate() {
+        let dsn = SAMPLE_DSN.parse::<sentry::types::Dsn>().unwrap();
+        let identity = ServiceIdentity {
+            vendor: "Philtz",
+            app_name: "TestPlugin",
+            version: Some("0.5.1"),
+        };
+
+        let default_options =
+            client_options(dsn.clone(), identity, resolve_traces_sample_rate(None));
+        assert!(matches!(
+            default_options.traces_sampling_strategy,
+            sentry::TracesSamplingStrategy::FixedRate(rate) if (rate - 0.05).abs() < f32::EPSILON
+        ));
+
+        let override_options =
+            client_options(dsn, identity, resolve_traces_sample_rate(Some("0.5")));
+        assert!(matches!(
+            override_options.traces_sampling_strategy,
+            sentry::TracesSamplingStrategy::FixedRate(rate) if (rate - 0.5).abs() < f32::EPSILON
+        ));
+    }
+
+    #[test]
+    fn sentry_log_layer_only_allows_warn_and_error() {
+        assert!(is_sentry_log_level(Level::ERROR));
+        assert!(is_sentry_log_level(Level::WARN));
+        assert!(!is_sentry_log_level(Level::INFO));
+        assert!(!is_sentry_log_level(Level::DEBUG));
+        assert!(!is_sentry_log_level(Level::TRACE));
+    }
+
+    #[test]
+    fn sensitive_key_matches_apikey_without_underscore() {
+        assert!(is_sensitive_key("apikey"));
+        assert!(is_sensitive_key("X-ApiKey"));
     }
 }
