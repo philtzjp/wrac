@@ -20,15 +20,18 @@ mod plugin;
 mod state;
 mod store;
 mod types;
+mod updates;
 mod verify;
 
-pub use commands::register_license_commands;
+pub use commands::{register_license_commands, register_update_check_command};
 pub use config::{TOKEN_ISSUER, TOKEN_TYPE};
 pub use machine_id::machine_id;
 pub use store::license_file_path;
 pub use types::{
     LicenseGate, LicenseManager, LicenseOperation, LicenseServerError, LicenseStateSnapshot,
-    LicenseStatus, LicenseStoreError, LicensedPlugin, MachineIdError, PublicKeyError, TokenClaims,
-    TokenExpectation, TokenVerificationError, UnlicensedReason,
+    LicenseStatus, LicenseStoreError, LicensedPlugin, MachineIdError, PluginUpdateChecker,
+    PluginUpdateSnapshot, PluginVersionEntry, PublicKeyError, TokenClaims, TokenExpectation,
+    TokenVerificationError, UnlicensedReason,
 };
+pub use updates::update_cache_file_path;
 pub use verify::{key_id, verify_token};

@@ -1,5 +1,6 @@
 use crate::types::{
-    LicenseStateSnapshot, LicenseStatus, ManagerState, TokenVerificationError, UnlicensedReason,
+    LicenseStateSnapshot, LicenseStatus, ManagerState, PluginVersionEntry, TokenVerificationError,
+    UnlicensedReason,
 };
 
 impl UnlicensedReason {
@@ -48,23 +49,27 @@ impl LicenseStatus {
 }
 
 impl ManagerState {
-    pub(crate) fn snapshot(&self) -> LicenseStateSnapshot {
+    pub(crate) fn snapshot(&self, update: Option<PluginVersionEntry>) -> LicenseStateSnapshot {
         let license_key = self
             .stored
             .as_ref()
             .map(|stored| stored.license_key.clone());
+        let (latest_version, update_url) = match update {
+            Some(entry) => (Some(entry.latest_version), Some(entry.url)),
+            None => (None, None),
+        };
         match &self.status {
             LicenseStatus::Licensed {
                 expires_at,
                 registered_name,
-                latest_version,
             } => LicenseStateSnapshot {
                 licensed: true,
                 reason: None,
                 message: "Registered.".to_string(),
                 license_key,
                 registered_name: registered_name.clone(),
-                latest_version: latest_version.clone(),
+                latest_version,
+                update_url,
                 expires_at: Some(*expires_at),
                 busy: self.busy,
                 error: self.last_error.clone(),
@@ -75,11 +80,38 @@ impl ManagerState {
                 message: reason.message(),
                 license_key,
                 registered_name: None,
-                latest_version: None,
+                latest_version,
+                update_url,
                 expires_at: None,
                 busy: self.busy,
                 error: self.last_error.clone(),
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::types::{LicenseStatus, ManagerState, PluginVersionEntry, UnlicensedReason};
+
+    #[test]
+    fn includes_update_info_even_when_unlicensed() {
+        let state = ManagerState {
+            status: LicenseStatus::Unlicensed(UnlicensedReason::NotRegistered),
+            stored: None,
+            busy: false,
+            last_error: None,
+            last_refresh_attempt: None,
+        };
+        let snapshot = state.snapshot(Some(PluginVersionEntry {
+            latest_version: "1.2.1".to_string(),
+            url: "https://philtz.com/products/pzde-00024".to_string(),
+        }));
+        assert!(!snapshot.licensed);
+        assert_eq!(snapshot.latest_version.as_deref(), Some("1.2.1"));
+        assert_eq!(
+            snapshot.update_url.as_deref(),
+            Some("https://philtz.com/products/pzde-00024")
+        );
     }
 }

@@ -18,6 +18,9 @@ pub(crate) const REFRESH_WINDOW_SECONDS: u64 = 7 * 24 * 60 * 60;
 /// Minimum interval between automatic refresh attempts after a failure.
 pub(crate) const REFRESH_RETRY_INTERVAL_SECONDS: u64 = 10 * 60;
 pub(crate) const HTTP_TIMEOUT_SECONDS: u64 = 15;
+pub(crate) const UPDATE_CACHE_TTL_SECONDS: u64 = 24 * 60 * 60;
+pub(crate) const UPDATE_RETRY_INTERVAL_SECONDS: u64 = 10 * 60;
+pub(crate) const UPDATE_HTTP_TIMEOUT_SECONDS: u64 = 5;
 
 pub(crate) fn embedded_public_key() -> Result<VerifyingKey, PublicKeyError> {
     let bytes = EMBEDDED_PUBLIC_KEY_BYTES.ok_or(PublicKeyError::NotConfigured)?;
@@ -26,4 +29,8 @@ pub(crate) fn embedded_public_key() -> Result<VerifyingKey, PublicKeyError> {
 
 pub(crate) fn license_server_url() -> &'static str {
     LICENSE_SERVER_URL
+}
+
+pub(crate) fn plugin_versions_url() -> &'static str {
+    PLUGIN_VERSIONS_URL
 }
