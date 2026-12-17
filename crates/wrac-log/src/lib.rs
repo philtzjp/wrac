@@ -23,6 +23,7 @@ pub use problem_report::{
     ProblemReportError, ProblemReportStatus, begin_plugin_session, end_plugin_session,
     previous_session_ended_abnormally, problem_report_status, send_problem_report,
 };
+pub use telemetry::DEFAULT_TRACES_SAMPLE_RATE;
 
 pub fn flush_telemetry() {
     telemetry::flush_default();
