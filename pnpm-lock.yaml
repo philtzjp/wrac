@@ -186,8 +186,8 @@ importers:
   .:
     devDependencies:
       '@startingpoint/config':
-        specifier: https://github.com/philtzjp/startingpoint/releases/download/v0.3.1/startingpoint-config-0.3.1.tgz
-        version: https://github.com/philtzjp/startingpoint/releases/download/v0.3.1/startingpoint-config-0.3.1.tgz(vite-plus@1.7.0(@types/node@26.6.12)(@vitest/ui@5.1.0)(typescript@7.0.2)(yaml@2.9.1))
+        specifier: https://github.com/philtzjp/startingpoint/releases/download/v0.4.0/startingpoint-config-0.4.0.tgz
+        version: https://github.com/philtzjp/startingpoint/releases/download/v0.4.0/startingpoint-config-0.4.0.tgz(vite-plus@1.7.0(@types/node@26.6.12)(@vitest/ui@5.1.0)(typescript@7.0.2)(yaml@2.9.1))
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
@@ -604,9 +604,9 @@ packages:
   '@polka/url@1.0.0-next.29':
     resolution: {integrity: sha512-wwQAWhWSuHaag8c4q/KN/vCoeOJYshAIvMQwD4GpSb3OiZklFfvAgmj0VCBBImRpuF/aFgIRzllXlVX93Jevww==}
 
-  '@startingpoint/config@https://github.com/philtzjp/startingpoint/releases/download/v0.3.1/startingpoint-config-0.3.1.tgz':
-    resolution: {integrity: sha512-taK+Zf30Rf6YVZTFt06vUXM+j1fzhrEqK681aI9qJCsg9PfAc1aQnpffjlqgRsxGfGOXi8dtjKRGn2yHWRGCnw==, tarball: https://github.com/philtzjp/startingpoint/releases/download/v0.3.1/startingpoint-config-0.3.1.tgz}
-    version: 0.3.1
+  '@startingpoint/config@https://github.com/philtzjp/startingpoint/releases/download/v0.4.0/startingpoint-config-0.4.0.tgz':
+    resolution: {integrity: sha512-mn5UOj6DuL40KE7sHpvv19kAC6SyPNwJHIvCUXy6qPx33W2B9j9cFbuVKVDhtePcvClp6OwM7XRom6DzYMu9vg==, tarball: https://github.com/philtzjp/startingpoint/releases/download/v0.4.0/startingpoint-config-0.4.0.tgz}
+    version: 0.4.0
     hasBin: true
     peerDependencies:
       vite-plus: '>=1.0.0'
@@ -1879,7 +1879,7 @@ snapshots:
 
   '@polka/url@1.0.0-next.29': {}
 
-  '@startingpoint/config@https://github.com/philtzjp/startingpoint/releases/download/v0.3.1/startingpoint-config-0.3.1.tgz(vite-plus@1.7.0(@types/node@26.6.12)(@vitest/ui@5.1.0)(typescript@7.0.2)(yaml@2.9.1))':
+  '@startingpoint/config@https://github.com/philtzjp/startingpoint/releases/download/v0.4.0/startingpoint-config-0.4.0.tgz(vite-plus@1.7.0(@types/node@26.6.12)(@vitest/ui@5.1.0)(typescript@7.0.2)(yaml@2.9.1))':
     dependencies:
       yaml: 2.9.1
     optionalDependencies:

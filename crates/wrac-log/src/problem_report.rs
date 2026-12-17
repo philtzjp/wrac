@@ -14,6 +14,7 @@ const COMMENT_MAX_CHARS: usize = 4000;
 
 static PREVIOUS_SESSION_ENDED_ABNORMALLY: OnceLock<bool> = OnceLock::new();
 static SESSION_ACTIVE: AtomicBool = AtomicBool::new(false);
+static ABNORMAL_TERMINATION_REPORTED: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug)]
 pub enum ProblemReportError {
@@ -62,16 +63,14 @@ pub fn begin_plugin_session() {
     let Some(marker_path) = session_marker_path() else {
         return;
     };
-    PREVIOUS_SESSION_ENDED_ABNORMALLY.get_or_init(|| marker_path.exists());
+    let ended_abnormally = *PREVIOUS_SESSION_ENDED_ABNORMALLY.get_or_init(|| marker_path.exists());
+    if ended_abnormally && !ABNORMAL_TERMINATION_REPORTED.swap(true, Ordering::AcqRel) {
+        report_abnormal_previous_session();
+    }
     if SESSION_ACTIVE.swap(true, Ordering::AcqRel) {
         return;
     }
-    if let Err(error) = std::fs::write(&marker_path, std::process::id().to_string()) {
-        log::warn!(
-            "failed to write the session marker {}: {error}",
-            marker_path.display()
-        );
-    }
+    write_session_marker(&marker_path);
 }
 
 pub fn end_plugin_session() {
@@ -81,7 +80,41 @@ pub fn end_plugin_session() {
     let Some(marker_path) = session_marker_path() else {
         return;
     };
-    if let Err(error) = std::fs::remove_file(&marker_path)
+    remove_session_marker(&marker_path);
+}
+
+fn report_abnormal_previous_session() {
+    crate::telemetry::set_tag("previous_session_ended_abnormally", "true");
+    log::warn!(
+        target: "wrac_log::session",
+        "previous plugin session ended abnormally (stale session.marker detected)"
+    );
+    if crate::telemetry::is_enabled() {
+        sentry::with_scope(
+            |scope| {
+                scope.set_tag("previous_session_ended_abnormally", "true");
+            },
+            || {
+                sentry::capture_message(
+                    "Previous plugin session ended abnormally",
+                    sentry::Level::Warning,
+                );
+            },
+        );
+    }
+}
+
+fn write_session_marker(marker_path: &Path) {
+    if let Err(error) = std::fs::write(marker_path, std::process::id().to_string()) {
+        log::warn!(
+            "failed to write the session marker {}: {error}",
+            marker_path.display()
+        );
+    }
+}
+
+fn remove_session_marker(marker_path: &Path) {
+    if let Err(error) = std::fs::remove_file(marker_path)
         && error.kind() != std::io::ErrorKind::NotFound
     {
         log::warn!(
@@ -89,6 +122,24 @@ pub fn end_plugin_session() {
             marker_path.display()
         );
     }
+}
+
+#[cfg(test)]
+fn begin_session_with_state(
+    marker_path: &Path,
+    previous_abnormal: &OnceLock<bool>,
+    session_active: &AtomicBool,
+    abnormal_reported: &AtomicBool,
+    on_abnormal: impl FnOnce(),
+) -> bool {
+    let ended_abnormally = *previous_abnormal.get_or_init(|| marker_path.exists());
+    if ended_abnormally && !abnormal_reported.swap(true, Ordering::AcqRel) {
+        on_abnormal();
+    }
+    if !session_active.swap(true, Ordering::AcqRel) {
+        write_session_marker(marker_path);
+    }
+    ended_abnormally
 }
 
 pub fn send_problem_report(comment: &str) -> Result<String, ProblemReportError> {
@@ -161,7 +212,32 @@ fn session_marker_path() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::AtomicUsize;
+
     use super::*;
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(prefix: &str) -> Self {
+            static COUNTER: AtomicUsize = AtomicUsize::new(0);
+            let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let path =
+                std::env::temp_dir().join(format!("{prefix}_{}_{unique}", std::process::id()));
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
 
     #[test]
     fn truncated_comment_trims_and_limits_length() {
@@ -171,5 +247,60 @@ mod tests {
             truncated_comment(&long_comment).chars().count(),
             COMMENT_MAX_CHARS
         );
+    }
+
+    #[test]
+    fn detects_clean_and_abnormal_previous_sessions_and_reports_once() {
+        let dir = TempDir::new("wrac_log_session_marker");
+        let marker = dir.path().join(SESSION_MARKER_FILE_NAME);
+
+        let clean_previous = OnceLock::new();
+        let clean_active = AtomicBool::new(false);
+        let clean_reported = AtomicBool::new(false);
+        let mut clean_callbacks = 0usize;
+
+        assert!(!begin_session_with_state(
+            &marker,
+            &clean_previous,
+            &clean_active,
+            &clean_reported,
+            || clean_callbacks += 1,
+        ));
+        assert_eq!(clean_callbacks, 0);
+        assert!(marker.exists());
+
+        remove_session_marker(&marker);
+        assert!(!marker.exists());
+
+        // Simulate a crashed session leaving session.marker behind.
+        std::fs::write(&marker, "99999").unwrap();
+
+        let abnormal_previous = OnceLock::new();
+        let abnormal_active = AtomicBool::new(false);
+        let abnormal_reported = AtomicBool::new(false);
+        let mut abnormal_callbacks = 0usize;
+
+        assert!(begin_session_with_state(
+            &marker,
+            &abnormal_previous,
+            &abnormal_active,
+            &abnormal_reported,
+            || abnormal_callbacks += 1,
+        ));
+        assert_eq!(abnormal_callbacks, 1);
+        assert_eq!(
+            std::fs::read_to_string(&marker).unwrap(),
+            std::process::id().to_string()
+        );
+
+        // Subsequent sessions in the same process report abnormal termination at most once.
+        assert!(begin_session_with_state(
+            &marker,
+            &abnormal_previous,
+            &abnormal_active,
+            &abnormal_reported,
+            || abnormal_callbacks += 1,
+        ));
+        assert_eq!(abnormal_callbacks, 1);
     }
 }
