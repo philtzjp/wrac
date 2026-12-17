@@ -36,9 +36,8 @@ impl RtDrainConfig {
 
 /// Starts the realtime log drain worker once for the current process.
 ///
-/// This is called automatically by [`crate::init!`] in debug builds and when
-/// `WRAC_RT_LOG` is set. Calling it directly is useful for tests or custom host
-/// integration.
+/// This is called automatically by [`crate::init!`]. Calling it directly is useful
+/// for tests or custom host integration.
 pub fn init_rt_log_drain_once(config: RtDrainConfig) {
     RT_DRAIN_WORKER.get_or_init(|| {
         let interval = config.interval;
@@ -62,10 +61,7 @@ pub(crate) fn start_drain_if_enabled() {
     // Initialize from the non-realtime setup path so the first RT log write only
     // touches atomics and the fixed buffer.
     let _ = rt_log();
-
-    if cfg!(debug_assertions) || std::env::var_os("WRAC_RT_LOG").is_some() {
-        init_rt_log_drain_once(RtDrainConfig::default());
-    }
+    init_rt_log_drain_once(RtDrainConfig::default());
 }
 
 #[doc(hidden)]
@@ -106,34 +102,38 @@ impl RtLogInner {
     }
 
     fn drain_to_log(&self) {
-        let total = self.next_sequence.load(Ordering::Acquire);
-        let retained_start = total.saturating_sub(RT_LOG_CAPACITY as u64);
-        let start = self
-            .drain_sequence
-            .load(Ordering::Acquire)
-            .max(retained_start);
-
-        let previous_drain_sequence = self.drain_sequence.load(Ordering::Acquire);
-        let dropped = self.dropped.swap(0, Ordering::AcqRel);
-        if dropped > 0 || start > previous_drain_sequence {
+        let (dropped, skipped) = self.drain_with(|record| {
+            log::log!(
+                target: record.target.as_str(),
+                record.level,
+                "[rt] seq={} {}",
+                record.sequence,
+                record.message.as_str(),
+            );
+        });
+        if dropped > 0 || skipped > 0 {
             log::warn!(
                 target: "wrac_log::rt",
                 "[rt] dropped={} skipped={}",
                 dropped,
-                start.saturating_sub(previous_drain_sequence),
+                skipped,
             );
         }
+    }
+
+    fn drain_with(&self, mut emit: impl FnMut(RtLogRecord)) -> (u64, u64) {
+        let total = self.next_sequence.load(Ordering::Acquire);
+        let retained_start = total.saturating_sub(RT_LOG_CAPACITY as u64);
+        let previous_drain_sequence = self.drain_sequence.load(Ordering::Acquire);
+        let start = previous_drain_sequence.max(retained_start);
+
+        let dropped = self.dropped.swap(0, Ordering::AcqRel);
+        let skipped = start.saturating_sub(previous_drain_sequence);
 
         let mut drained_until = start;
         for sequence in start..total {
             if let Some(record) = self.slots[sequence as usize % RT_LOG_CAPACITY].read(sequence) {
-                log::log!(
-                    target: record.target.as_str(),
-                    record.level,
-                    "[rt] seq={} {}",
-                    record.sequence,
-                    record.message.as_str(),
-                );
+                emit(record);
                 drained_until = sequence + 1;
             } else {
                 // The writer reserves the sequence before publishing the slot. Stop at the first
@@ -142,6 +142,7 @@ impl RtLogInner {
             }
         }
         self.drain_sequence.store(drained_until, Ordering::Release);
+        (dropped, skipped)
     }
 }
 
@@ -319,6 +320,66 @@ mod tests {
         assert_eq!(
             std::str::from_utf8(message.as_bytes()).unwrap().len(),
             message.len,
+        );
+    }
+
+    #[test]
+    fn drains_warn_and_error_records_in_order() {
+        let log = RtLogInner::new();
+        log.write_fmt(Level::Warn, "audio::dsp", format_args!("clipping {}", 1));
+        log.write_fmt(
+            Level::Error,
+            "wrac_clap_adapter::abi::ffi",
+            format_args!("panic in CLAP callback"),
+        );
+
+        let mut drained = Vec::new();
+        let (dropped, skipped) = log.drain_with(|record| {
+            drained.push((
+                record.sequence,
+                record.level,
+                record.target.as_str().to_string(),
+                record.message.as_str().to_string(),
+            ));
+        });
+
+        assert_eq!((dropped, skipped), (0, 0));
+        assert_eq!(
+            drained,
+            vec![
+                (
+                    0,
+                    Level::Warn,
+                    "audio::dsp".to_string(),
+                    "clipping 1".to_string(),
+                ),
+                (
+                    1,
+                    Level::Error,
+                    "wrac_clap_adapter::abi::ffi".to_string(),
+                    "panic in CLAP callback".to_string(),
+                ),
+            ]
+        );
+        assert_eq!(log.drain_sequence.load(Ordering::Acquire), 2);
+    }
+
+    #[test]
+    fn tracks_dropped_records_when_ring_buffer_overflows() {
+        let log = RtLogInner::new();
+        for index in 0..(RT_LOG_CAPACITY as u64 + 3) {
+            log.write_fmt(Level::Error, "audio::rt", format_args!("msg {index}"));
+        }
+
+        let mut drained_count = 0usize;
+        let (dropped, skipped) = log.drain_with(|_| drained_count += 1);
+
+        assert_eq!(dropped, 3);
+        assert_eq!(skipped, 3);
+        assert_eq!(drained_count, RT_LOG_CAPACITY);
+        assert_eq!(
+            log.drain_sequence.load(Ordering::Acquire),
+            RT_LOG_CAPACITY as u64 + 3
         );
     }
 }
