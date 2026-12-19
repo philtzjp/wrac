@@ -31,7 +31,7 @@ pub use types::{
     LicenseGate, LicenseManager, LicenseOperation, LicenseServerError, LicenseStateSnapshot,
     LicenseStatus, LicenseStoreError, LicensedPlugin, MachineIdError, PluginUpdateChecker,
     PluginUpdateSnapshot, PluginVersionEntry, PublicKeyError, TokenClaims, TokenExpectation,
-    TokenVerificationError, UnlicensedReason,
+    TokenVerificationError, UnlicensedReason, UpdateRefreshFuture,
 };
 pub use updates::update_cache_file_path;
 pub use verify::{key_id, verify_token};

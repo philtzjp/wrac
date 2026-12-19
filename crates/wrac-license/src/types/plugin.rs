@@ -11,4 +11,5 @@ pub enum LicensedPlugin {
     Roomy,
     Shaperd,
     Singrain,
+    Unproxi,
 }

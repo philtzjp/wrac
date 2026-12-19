@@ -27,5 +27,7 @@ pub use state::{LicenseStateSnapshot, LicenseStatus, UnlicensedReason};
 pub(crate) use store::StoredLicense;
 pub(crate) use token::TokenHeader;
 pub use token::{TokenClaims, TokenExpectation};
-pub use updates::{PluginUpdateChecker, PluginUpdateSnapshot, PluginVersionEntry};
+pub use updates::{
+    PluginUpdateChecker, PluginUpdateSnapshot, PluginVersionEntry, UpdateRefreshFuture,
+};
 pub(crate) use updates::{PluginVersionsResponse, StoredPluginVersionsCache, UpdateCacheState};

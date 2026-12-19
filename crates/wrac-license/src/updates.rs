@@ -1,8 +1,11 @@
 use std::collections::HashMap;
 use std::fs;
+use std::future::Future;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::task::{Context, Poll};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use directories::BaseDirs;
@@ -13,7 +16,7 @@ use crate::config::{
 };
 use crate::types::{
     PluginUpdateChecker, PluginUpdateSnapshot, PluginVersionEntry, PluginVersionsResponse,
-    StoredPluginVersionsCache, UpdateCacheState,
+    StoredPluginVersionsCache, UpdateCacheState, UpdateRefreshFuture,
 };
 
 const VENDOR_DIRECTORY: &str = "Philtz";
@@ -83,7 +86,12 @@ fn save_cache(path: &Path, cache: &StoredPluginVersionsCache) {
 }
 
 fn is_cache_fresh(cache: &StoredPluginVersionsCache, now_unix: u64) -> bool {
-    now_unix.saturating_sub(cache.fetched_at) < UPDATE_CACHE_TTL_SECONDS
+    let ttl_seconds = if cache.plugins.is_empty() {
+        UPDATE_RETRY_INTERVAL_SECONDS
+    } else {
+        UPDATE_CACHE_TTL_SECONDS
+    };
+    now_unix.saturating_sub(cache.fetched_at) < ttl_seconds
 }
 
 fn should_refresh(state: &UpdateCacheState, now_unix: u64) -> bool {
@@ -170,6 +178,25 @@ fn fetch_versions(endpoint_url: &str) -> Option<HashMap<String, PluginVersionEnt
     parsed
 }
 
+impl Future for UpdateRefreshFuture {
+    type Output = ();
+
+    fn poll(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Self::Output> {
+        let mut state = lock(&self.checker.state);
+        if !state.refreshing {
+            return Poll::Ready(());
+        }
+        if !state
+            .wakers
+            .iter()
+            .any(|existing| existing.will_wake(context.waker()))
+        {
+            state.wakers.push(context.waker().clone());
+        }
+        Poll::Pending
+    }
+}
+
 impl PluginUpdateChecker {
     pub fn shared() -> Arc<Self> {
         SHARED_CHECKER
@@ -191,6 +218,7 @@ impl PluginUpdateChecker {
                 cache,
                 refreshing: false,
                 last_attempt: None,
+                wakers: Vec::new(),
             }),
         }
     }
@@ -216,6 +244,13 @@ impl PluginUpdateChecker {
         }
     }
 
+    pub fn wait_for_refresh(self: &Arc<Self>) -> UpdateRefreshFuture {
+        self.refresh_if_due();
+        UpdateRefreshFuture {
+            checker: self.clone(),
+        }
+    }
+
     pub fn refresh_if_due(self: &Arc<Self>) {
         let now_unix = now_unix_seconds();
         {
@@ -235,7 +270,14 @@ impl PluginUpdateChecker {
             });
         if let Err(error) = spawned {
             log::debug!("could not start plugin update check thread: {error}");
-            lock(&self.state).refreshing = false;
+            let wakers = {
+                let mut state = lock(&self.state);
+                state.refreshing = false;
+                std::mem::take(&mut state.wakers)
+            };
+            for waker in wakers {
+                waker.wake();
+            }
         }
     }
 
@@ -248,18 +290,31 @@ impl PluginUpdateChecker {
         if let (Some(path), Some(cache)) = (self.cache_path.as_deref(), next_cache.as_ref()) {
             save_cache(path, cache);
         }
-        let mut state = lock(&self.state);
-        if let Some(cache) = next_cache {
-            state.cache = Some(cache);
+        let wakers = {
+            let mut state = lock(&self.state);
+            if let Some(cache) = next_cache {
+                state.cache = Some(cache);
+            }
+            state.refreshing = false;
+            std::mem::take(&mut state.wakers)
+        };
+        for waker in wakers {
+            waker.wake();
         }
-        state.refreshing = false;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
+    use std::future::Future;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
     use std::path::PathBuf;
+    use std::pin::Pin;
+    use std::sync::Arc;
+    use std::sync::mpsc;
+    use std::task::{Context, Poll, Wake, Waker};
     use std::time::{Duration, Instant};
 
     use super::{
@@ -267,7 +322,34 @@ mod tests {
         update_cache_file_path,
     };
     use crate::config::{UPDATE_CACHE_TTL_SECONDS, UPDATE_RETRY_INTERVAL_SECONDS};
-    use crate::types::{PluginVersionEntry, StoredPluginVersionsCache, UpdateCacheState};
+    use crate::types::{
+        PluginUpdateChecker, PluginVersionEntry, StoredPluginVersionsCache, UpdateCacheState,
+    };
+
+    struct ChannelWake(mpsc::Sender<()>);
+
+    impl Wake for ChannelWake {
+        fn wake(self: Arc<Self>) {
+            let _ = self.0.send(());
+        }
+    }
+
+    fn block_on_test_future<F: Future>(future: F) -> F::Output {
+        let (sender, receiver) = mpsc::channel();
+        let waker: Waker = Arc::new(ChannelWake(sender)).into();
+        let mut context = Context::from_waker(&waker);
+        let mut future = Box::pin(future);
+        loop {
+            match Pin::as_mut(&mut future).poll(&mut context) {
+                Poll::Ready(output) => return output,
+                Poll::Pending => {
+                    receiver
+                        .recv_timeout(Duration::from_secs(3))
+                        .expect("future woken");
+                }
+            }
+        }
+    }
 
     const NOW: u64 = 1_800_000_000;
 
@@ -333,10 +415,19 @@ mod tests {
     }
 
     #[test]
-    fn respects_twenty_four_hour_ttl_and_retry_interval() {
+    fn respects_twenty_four_hour_ttl_and_short_ttl_when_empty() {
+        let mut non_empty_plugins = HashMap::new();
+        non_empty_plugins.insert(
+            "koetakt".to_string(),
+            PluginVersionEntry {
+                latest_version: "0.5.8".to_string(),
+                url: "https://philtz.com/account".to_string(),
+            },
+        );
+
         let fresh_cache = StoredPluginVersionsCache {
             fetched_at: NOW - UPDATE_CACHE_TTL_SECONDS + 1,
-            plugins: HashMap::new(),
+            plugins: non_empty_plugins.clone(),
         };
         assert!(is_cache_fresh(&fresh_cache, NOW));
         assert!(!should_refresh(
@@ -344,13 +435,26 @@ mod tests {
                 cache: Some(fresh_cache),
                 refreshing: false,
                 last_attempt: None,
+                wakers: Vec::new(),
             },
             NOW
         ));
 
+        let empty_cache_fresh = StoredPluginVersionsCache {
+            fetched_at: NOW - UPDATE_RETRY_INTERVAL_SECONDS + 1,
+            plugins: HashMap::new(),
+        };
+        assert!(is_cache_fresh(&empty_cache_fresh, NOW));
+
+        let empty_cache_expired = StoredPluginVersionsCache {
+            fetched_at: NOW - UPDATE_RETRY_INTERVAL_SECONDS,
+            plugins: HashMap::new(),
+        };
+        assert!(!is_cache_fresh(&empty_cache_expired, NOW));
+
         let stale_cache = StoredPluginVersionsCache {
             fetched_at: NOW - UPDATE_CACHE_TTL_SECONDS,
-            plugins: HashMap::new(),
+            plugins: non_empty_plugins,
         };
         assert!(!is_cache_fresh(&stale_cache, NOW));
         assert!(should_refresh(
@@ -358,6 +462,7 @@ mod tests {
                 cache: Some(stale_cache.clone()),
                 refreshing: false,
                 last_attempt: None,
+                wakers: Vec::new(),
             },
             NOW
         ));
@@ -366,6 +471,7 @@ mod tests {
                 cache: Some(stale_cache.clone()),
                 refreshing: false,
                 last_attempt: Some(Instant::now()),
+                wakers: Vec::new(),
             },
             NOW
         ));
@@ -375,8 +481,51 @@ mod tests {
                 refreshing: false,
                 last_attempt: Instant::now()
                     .checked_sub(Duration::from_secs(UPDATE_RETRY_INTERVAL_SECONDS + 1)),
+                wakers: Vec::new(),
             },
             NOW
         ));
+    }
+
+    #[test]
+    fn wait_for_refresh_resolves_once_background_http_fetch_completes() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind test server");
+        let address = listener.local_addr().expect("local addr");
+        let server_thread = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut buffer = [0_u8; 1024];
+            let _ = stream.read(&mut buffer);
+            std::thread::sleep(Duration::from_millis(40));
+            let body = r#"{"plugins":{"koetakt":{"latestVersion":"0.5.8","url":"https://philtz.com/account"}}}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            stream
+                .write_all(response.as_bytes())
+                .expect("write response");
+        });
+
+        let cache_path = temporary_cache_path("wait-for-refresh");
+        let _ = std::fs::remove_file(&cache_path);
+        let checker = Arc::new(PluginUpdateChecker::new(
+            format!("http://{address}/api/v1/plugins/versions"),
+            Some(cache_path.clone()),
+        ));
+
+        let initial = checker.snapshot("koetakt");
+        assert_eq!(initial.latest_version, None);
+
+        block_on_test_future(checker.wait_for_refresh());
+        server_thread.join().expect("server thread");
+
+        let refreshed = checker.snapshot("koetakt");
+        assert_eq!(refreshed.latest_version.as_deref(), Some("0.5.8"));
+        assert_eq!(
+            refreshed.update_url.as_deref(),
+            Some("https://philtz.com/account")
+        );
+        let _ = std::fs::remove_file(&cache_path);
     }
 }

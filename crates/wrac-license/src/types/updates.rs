@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use std::task::Waker;
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
@@ -36,10 +37,15 @@ pub(crate) struct UpdateCacheState {
     pub(crate) cache: Option<StoredPluginVersionsCache>,
     pub(crate) refreshing: bool,
     pub(crate) last_attempt: Option<Instant>,
+    pub(crate) wakers: Vec<Waker>,
 }
 
 pub struct PluginUpdateChecker {
     pub(crate) endpoint_url: String,
     pub(crate) cache_path: Option<PathBuf>,
     pub(crate) state: Mutex<UpdateCacheState>,
+}
+
+pub struct UpdateRefreshFuture {
+    pub(crate) checker: Arc<PluginUpdateChecker>,
 }
