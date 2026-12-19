@@ -9,6 +9,7 @@ impl LicensedPlugin {
             Self::Roomy => "roomy",
             Self::Shaperd => "shaperd",
             Self::Singrain => "singrain",
+            Self::Unproxi => "unproxi",
         }
     }
 
@@ -31,5 +32,7 @@ mod tests {
         assert_eq!(LicensedPlugin::Shaperd.license_id(), "shaperd");
         assert_eq!(LicensedPlugin::Singrain.license_id(), "singrain");
         assert_eq!(LicensedPlugin::Singrain.audience(), "wrac:singrain");
+        assert_eq!(LicensedPlugin::Unproxi.license_id(), "unproxi");
+        assert_eq!(LicensedPlugin::Unproxi.audience(), "wrac:unproxi");
     }
 }

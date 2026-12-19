@@ -28,6 +28,18 @@ pub fn register_license_commands(
 
     {
         let manager = manager.clone();
+        command_handler.register_async("refresh_license_state", move |_| {
+            let manager = manager.clone();
+            let wait = PluginUpdateChecker::shared().wait_for_refresh();
+            async move {
+                wait.await;
+                Ok::<_, String>(manager.snapshot())
+            }
+        });
+    }
+
+    {
+        let manager = manager.clone();
         command_handler.register_async("register_license", move |ctx| {
             let operation = ctx
                 .arg::<String>("licenseKey")
@@ -46,5 +58,13 @@ pub fn register_license_commands(
 pub fn register_update_check_command(command_handler: &WxpCommandHandler, plugin_id: &'static str) {
     command_handler.register_sync("get_plugin_update_state", move |_| {
         Ok::<_, String>(PluginUpdateChecker::shared().snapshot(plugin_id))
+    });
+    command_handler.register_async("refresh_plugin_update_state", move |_| {
+        let checker = PluginUpdateChecker::shared();
+        let wait = checker.wait_for_refresh();
+        async move {
+            wait.await;
+            Ok::<_, String>(checker.snapshot(plugin_id))
+        }
     });
 }
