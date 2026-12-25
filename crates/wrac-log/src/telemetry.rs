@@ -25,6 +25,9 @@ const SENSITIVE_KEY_PATTERNS: &[&str] = &[
     "cookie",
 ];
 const REDACTED_VALUE: &str = "[Filtered]";
+const GUI_DESTROY_SPAN_NAME: &str = "wrac.gui.destroy";
+const CLOSED_WEBVIEW_ERROR_PREFIX: &str = "wxp WebView evaluate_script failed";
+const WEBVIEW2_INVALID_STATE_CODE: &str = "0x8007139F";
 
 const COMPILE_TIME_SENTRY_DSN: Option<&str> = option_env!("WRAC_SENTRY_DSN");
 const TRACES_SAMPLE_RATE_ENV: &str = "WRAC_SENTRY_TRACES_SAMPLE_RATE";
@@ -215,8 +218,28 @@ fn client_options(
     options.environment = Some(Cow::Borrowed(ENVIRONMENT));
     options.send_default_pii = false;
     options.auto_session_tracking = false;
-    options.before_send = Some(std::sync::Arc::new(|event| Some(scrub_event(event))));
+    options.before_send = Some(std::sync::Arc::new(prepare_event));
     options
+}
+
+fn prepare_event(event: Event<'static>) -> Option<Event<'static>> {
+    if is_closed_webview_error_during_gui_destroy(&event) {
+        return None;
+    }
+    Some(scrub_event(event))
+}
+
+fn is_closed_webview_error_during_gui_destroy(event: &Event<'_>) -> bool {
+    let is_closed_webview_error = event.message.as_deref().is_some_and(|message| {
+        message.starts_with(CLOSED_WEBVIEW_ERROR_PREFIX)
+            && message.contains(WEBVIEW2_INVALID_STATE_CODE)
+    });
+    let is_destroying_gui = matches!(
+        event.contexts.get("trace"),
+        Some(Context::Trace(trace))
+            if trace.op.as_deref().is_some_and(|op| op.ends_with(GUI_DESTROY_SPAN_NAME))
+    );
+    is_closed_webview_error && is_destroying_gui
 }
 
 fn scrub_event(mut event: Event<'static>) -> Event<'static> {
@@ -491,6 +514,29 @@ mod tests {
             ctx_after.get("stage"),
             Some(&Value::String("init".to_string()))
         );
+    }
+
+    #[test]
+    fn closed_webview_errors_are_dropped_only_while_the_gui_is_destroyed() {
+        let closed = "wxp WebView evaluate_script failed: WebView2 error: WindowsError(Error { code: HRESULT(0x8007139F), message: \"closed\" })";
+        let other = "wxp WebView evaluate_script failed: WebView2 error: WindowsError(Error { code: HRESULT(0x80004005), message: \"failed\" })";
+
+        assert!(prepare_event(event_in_span(closed, "wrac.gui.destroy")).is_none());
+        assert!(prepare_event(event_in_span(closed, "wrac.gui.set_scale")).is_some());
+        assert!(prepare_event(event_in_span(other, "wrac.gui.destroy")).is_some());
+    }
+
+    fn event_in_span(message: &str, span_name: &str) -> Event<'static> {
+        let mut event = Event::new();
+        event.message = Some(message.to_string());
+        event.contexts.insert(
+            "trace".to_string(),
+            Context::Trace(Box::new(sentry::protocol::TraceContext {
+                op: Some(format!("wrac::host::{span_name}")),
+                ..Default::default()
+            })),
+        );
+        event
     }
 
     #[test]
