@@ -406,15 +406,12 @@ pub(crate) unsafe extern "C" fn entry_init(
 /// `entry_init` for this binary.
 pub(crate) unsafe extern "C" fn entry_deinit(registration: &'static EntryRegistration) {
     ffi_unit(|| {
-        let _host_call = tracing::info_span!(target: "wrac::host", "wrac.entry.deinit").entered();
         if entry_init_count(registration) == 0 {
-            log::warn!("entry.deinit: called while entry is not initialized");
             return;
         }
         let count = decrement_entry_init_count(registration);
         if count == 0 {
             registration.entry.deinit();
-            wrac_log::flush_telemetry();
         }
     })
 }
